@@ -20,7 +20,17 @@
   <symbol id="copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1"/><path d="M10.8 5.2V3.5a1 1 0 0 0-1-1H3.5a1 1 0 0 0-1 1v6.3a1 1 0 0 0 1 1h1.7"/></symbol>
 </svg>
 
-<main class="page">
+<!-- After a password save: a banner across the top of the window while the
+     App restarts (the page under it is inert until it is back), then a few
+     seconds of Back, or the note that it did not come back yet. -->
+<template x-if="pw.banner">
+  <div class="restart-banner" :class="pw.banner" role="status" aria-live="polite">
+    <template x-if="pw.banner === 'restarting'"><span class="rb-spin" aria-hidden="true"></span></template>
+    <span class="rb-text" x-text="pwBannerText"></span>
+    <template x-if="pw.banner === 'restarting'"><span class="rb-time" x-text="pwElapsed"></span></template>
+  </div>
+</template>
+<main class="page" :class="{ 'is-restarting': pw.restarting }" x-effect="$el.inert = pw.restarting" :aria-busy="pw.restarting ? 'true' : 'false'">
   <header class="app-head">
     <div class="brand">
       <img class="mark" src="img/mark.png" alt="" width="42" height="42" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
@@ -56,9 +66,6 @@
     </div>
   </template>
   <p class="page-err" x-show="pageErr" x-text="pageErr" role="alert"></p>
-  <!-- After a password save, while the App restarts (the cards show it not
-       answering meanwhile) -->
-  <p class="page-note" x-show="pw.restarting && pw.note" x-text="pw.note" role="status"></p>
   <template x-if="ui.pop"><div class="numpop" role="dialog" aria-label="Exact value" :style="'left:' + ui.pop.x + 'px;top:' + ui.pop.y + 'px'"><span class="cp-v mono" x-text="ui.pop.text"></span><button class="copy" type="button" aria-label="Copy" title="Copy" @click="copy($event, ui.pop.copy, 'pop')"><svg aria-hidden="true"><use href="#copy"/></svg></button><small class="copied" role="status" x-show="ui.copied === 'pop'" x-text="ui.copiedText"></small></div></template>
   <p class="toast" x-show="ui.toast" x-text="ui.toast" role="status"></p>
   <template x-if="selfEmpty">
@@ -156,9 +163,10 @@
                          with the whole password and Copy, or Not set with one
                          short warning under it. Change (or Set a password)
                          at the row's right end opens the editor. The
-                         editor is a plain text input drawn masked, so
-                         password managers leave it alone; Generate sits
-                         beside it, not inside, where their icons go. Esc
+                         editor's input shows the new password in clear (a
+                         plain text field password managers leave alone);
+                         Generate sits beside it, not inside, where their
+                         icons go. A line says Saving restarts the App. Esc
                          cancels, Enter saves, focus goes in and comes back
                          to the button. -->
                     <template x-if="pw.loaded">
@@ -167,9 +175,10 @@
                         <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
                         <template x-if="pw.editing">
                           <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
-                            <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
-                            <template x-if="pw.draft"><span class="pass-sub"><button class="link-btn pass-peek" type="button" :aria-pressed="pw.draftShown ? 'true' : 'false'" :aria-label="pw.draftShown ? 'Hide the new password' : 'Show the new password'" @click="pw.draftShown = !pw.draftShown" x-text="pw.draftShown ? 'Hide' : 'Show'"></button><template x-if="pwHint"><span class="pass-hint" x-text="pwHint"></span></template></span></template>
-                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save</button></span>
+                            <span class="pass-field"><input class="pass-input mono" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
+                            <template x-if="pwHint"><p class="pass-hint" x-text="pwHint"></p></template>
+                            <p class="pass-restart-line">Saving restarts the App. This page comes back by itself in about 15 seconds.</p>
+                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save and restart</button></span>
                           </div>
                         </template>
                         <template x-if="pw.note && !pw.restarting"><p class="conn-note pass-note" role="status" x-text="pw.note"></p></template>
@@ -247,9 +256,10 @@
                          with the whole password and Copy, or Not set with one
                          short warning under it. Change (or Set a password)
                          at the row's right end opens the editor. The
-                         editor is a plain text input drawn masked, so
-                         password managers leave it alone; Generate sits
-                         beside it, not inside, where their icons go. Esc
+                         editor's input shows the new password in clear (a
+                         plain text field password managers leave alone);
+                         Generate sits beside it, not inside, where their
+                         icons go. A line says Saving restarts the App. Esc
                          cancels, Enter saves, focus goes in and comes back
                          to the button. -->
                     <template x-if="pw.loaded">
@@ -258,9 +268,10 @@
                         <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
                         <template x-if="pw.editing">
                           <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
-                            <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
-                            <template x-if="pw.draft"><span class="pass-sub"><button class="link-btn pass-peek" type="button" :aria-pressed="pw.draftShown ? 'true' : 'false'" :aria-label="pw.draftShown ? 'Hide the new password' : 'Show the new password'" @click="pw.draftShown = !pw.draftShown" x-text="pw.draftShown ? 'Hide' : 'Show'"></button><template x-if="pwHint"><span class="pass-hint" x-text="pwHint"></span></template></span></template>
-                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save</button></span>
+                            <span class="pass-field"><input class="pass-input mono" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
+                            <template x-if="pwHint"><p class="pass-hint" x-text="pwHint"></p></template>
+                            <p class="pass-restart-line">Saving restarts the App. This page comes back by itself in about 15 seconds.</p>
+                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save and restart</button></span>
                           </div>
                         </template>
                         <template x-if="pw.note && !pw.restarting"><p class="conn-note pass-note" role="status" x-text="pw.note"></p></template>

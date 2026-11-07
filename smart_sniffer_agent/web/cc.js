@@ -61,7 +61,8 @@ const THRESHOLD_SOURCES = {
   integration: { short: 'Thresholds: integration', long: "Judged by the SMART Sniffer integration's thresholds." },
   app: { short: 'Thresholds: this App', long: "Judged by this App's own thresholds." },
 };
-const RESTART_GIVE_UP_MS = 180000;
+const RESTART_GIVE_UP_MS = 120000;
+const BANNER_BACK_MS = 5000; // how long "Back." stays after the App returns
 // A serial number (or WWN) on a card: the last four characters, after the
 // same eight dots whatever its length. A mask, never a blur (a blur stays
 // readable in a video). Four characters or fewer: all dots.
@@ -120,17 +121,18 @@ function cc() {
     closed: {},
     haTimers: [],
     toastTimer: null,
+    bannerTimer: null,
     now: Date.now(),
     pageErr: '',
     ui: { open: {}, confirm: null, copied: '', copiedText: '', toast: '', note: {}, pop: null },
     popOpenedAt: 0,
     // The agent's password (the App's token option), for Connect by hand.
     // editing: the editor is open (Set a password or Change); draft is its
-    // input, drawn masked until draftShown. Generate fills it, nothing is
-    // saved until Save.
+    // input, in clear. Generate fills it, nothing is saved until Save.
+    // banner: the restart banner ('restarting', 'back', 'late' or '').
     pw: { loaded: false, set: false, value: '', draft: '', busy: false,
       err: '', note: '', restarting: false, since: 0, run: '', confirmClear: false,
-      editing: false, draftShown: false, expect: '' },
+      editing: false, expect: '', banner: '', removed: false },
     pwBox: null, // the password block whose button opened the editor
 
     // ── Start and timers ────────────────────────────────────────────
@@ -1010,6 +1012,16 @@ function cc() {
       if (i.mdns_name) fields.push({ k: 'mDNS', v: i.mdns_name });
       return { fields: fields.filter((f) => f.v), password: false };
     },
+    // The restart banner's words, and the seconds since the Save.
+    get pwBannerText() {
+      if (this.pw.banner === 'restarting') return 'Restarting the App to apply the new password...';
+      if (this.pw.banner === 'back') return this.pw.removed ? 'Back. The App has no password now.' : 'Back. The new password is in use.';
+      if (this.pw.banner === 'late') return 'The App did not come back yet. Refresh in a minute.';
+      return '';
+    },
+    get pwElapsed() {
+      return `${Math.max(0, Math.round((this.now - this.pw.since) / 1000))} s`;
+    },
     // The password row under Connect by hand: fixed dots, like a masked
     // serial. A click (Enter or Space) opens the shared popover with the
     // whole password and Copy; nothing reveals it on hover.
@@ -1027,7 +1039,6 @@ function cc() {
       this.pwBox = ev && ev.currentTarget ? ev.currentTarget.closest('.pass-edit') : null;
       this.pw.editing = true;
       this.pw.draft = '';
-      this.pw.draftShown = false;
       this.pw.confirmClear = false;
       this.pw.err = '';
       this.pw.note = '';
@@ -1039,7 +1050,6 @@ function cc() {
     pwClose() {
       this.pw.editing = false;
       this.pw.draft = '';
-      this.pw.draftShown = false;
       this.pw.confirmClear = false;
       this.$nextTick(() => this.pwFocusButton());
     },
@@ -1108,7 +1118,10 @@ function cc() {
         this.pw.since = Date.now();
         this.pw.run = run;
         this.pw.expect = String(password).trim();
-        this.pw.note = 'Saved. The App restarts so the agent uses it; this page comes back by itself.';
+        this.pw.removed = !this.pw.expect;
+        clearTimeout(this.bannerTimer);
+        this.pw.banner = 'restarting';
+        this.now = Date.now();
         setTimeout(() => this.pwWait(), RESTART_POLL_MS);
         return;
       }
@@ -1127,17 +1140,19 @@ function cc() {
         ? await this.loadPassword() : null;
       if (fresh && (fresh.password || '') === this.pw.expect) {
         this.pw.restarting = false;
-        this.pw.note = '';
         this.selfNext = 0;
         this.loadHa();
-        this.showToast(this.pw.set ? 'The agent now has the new password.' : 'The agent has no password now.');
+        this.pw.banner = 'back';
+        clearTimeout(this.bannerTimer);
+        this.bannerTimer = setTimeout(() => {
+          if (this.pw.banner === 'back') this.pw.banner = '';
+        }, BANNER_BACK_MS);
         this.$nextTick(() => this.pwFocusButton());
         return;
       }
       if (Date.now() - this.pw.since > RESTART_GIVE_UP_MS) {
         this.pw.restarting = false;
-        this.pw.note = '';
-        this.pw.err = 'The App has not come back. Check the App log.';
+        this.pw.banner = 'late';
         await this.loadPassword();
         return;
       }

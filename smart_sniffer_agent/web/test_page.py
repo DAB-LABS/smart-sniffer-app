@@ -1400,6 +1400,7 @@ def test_the_serial_shows_masked_and_its_popover_holds_it_whole(open_page, width
 # every test runs on both.
 
 DOTS12 = "•" * 12
+RESTART_LINE = "Saving restarts the App. This page comes back by itself in about 15 seconds."
 PW_CARDS = {"drive": (NVME, ""), "pool": (POOL, "POOL=online")}
 
 
@@ -1596,14 +1597,14 @@ def test_the_editor_opens_with_the_focus_in_it_and_generate_beside_the_input(ope
     inp = _open_editor(box)
     assert box.locator(".pass-open").count() == 0
     assert p.wait(lambda: _focused_class(p).startswith("pass-input"))
-    # A plain text input drawn masked, which password managers leave alone.
+    # A plain text input, in clear, which password managers leave alone.
     attrs = inp.evaluate("""e => ({type: e.type, ac: e.getAttribute('autocomplete'), ph: e.placeholder,
         op: e.hasAttribute('data-1p-ignore'), lp: e.getAttribute('data-lpignore'), bw: e.hasAttribute('data-bwignore'),
         mask: getComputedStyle(e).webkitTextSecurity, font: getComputedStyle(e).fontFamily,
         pr: parseFloat(getComputedStyle(e).paddingRight)})""")
     assert attrs["type"] == "text" and attrs["ac"] == "off" and attrs["ph"] == "New password", attrs
     assert attrs["op"] and attrs["lp"] == "true" and attrs["bw"], attrs
-    assert attrs["mask"] == "disc", attrs
+    assert attrs["mask"] == "none", attrs
     assert "monospace" in attrs["font"] or "Mono" in attrs["font"], attrs
     # Room on the right for a password manager's icon.
     assert attrs["pr"] >= 24, attrs
@@ -1619,9 +1620,17 @@ def test_the_editor_opens_with_the_focus_in_it_and_generate_beside_the_input(ope
     save = box.locator(".pass-save")
     assert _style(box.locator(".pass-gen"), "backgroundColor") != _style(save, "backgroundColor") or \
         _style(box.locator(".pass-gen"), "borderTopColor") != _style(save, "borderTopColor")
-    # Cancel and Save at the bottom right, Save last; Save waits for a value.
+    # Cancel and Save and restart at the bottom right, Save last; Save waits
+    # for a value. Above the buttons, the line that says Saving restarts the
+    # App. No Show or Hide in the editor.
     btns = box.locator(".pass-btns button").all_inner_texts()
-    assert btns == ["Remove password", "Cancel", "Save"], btns
+    assert btns == ["Remove password", "Cancel", "Save and restart"], btns
+    assert box.locator(".pass-editor button").all_inner_texts() == ["Generate", *btns]
+    line = box.locator(".pass-restart-line")
+    assert line.inner_text() == RESTART_LINE
+    assert _style(line, "color") == DIM
+    lb = line.bounding_box()
+    assert ib["y"] + ib["height"] <= lb["y"] and lb["y"] + lb["height"] <= box.locator(".pass-btns").bounding_box()["y"] + 1
     eb, sb = box.locator(".pass-editor").bounding_box(), save.bounding_box()
     assert eb["x"] + eb["width"] - (sb["x"] + sb["width"]) < 12, (eb, sb)
     assert sb["y"] > ib["y"] + ib["height"]
@@ -1673,7 +1682,7 @@ def test_keyboard_only_set_a_password(open_page, which):
     p.page.keyboard.press("Enter")
     inp = box.locator(".pass-input")
     assert p.wait(lambda: inp.input_value() != "")
-    assert box.locator(".pass-btns button").all_inner_texts() == ["Cancel", "Save"]
+    assert box.locator(".pass-btns button").all_inner_texts() == ["Cancel", "Save and restart"]
     new = inp.input_value()
     inp.focus()
     p.page.keyboard.press("Enter")
@@ -1698,11 +1707,11 @@ def test_generate_fills_the_input_and_saves_nothing(open_page, which):
     assert not save.is_disabled()
     assert _dev_password(p)["saves"] == []
     assert p.api("POST", r"/app/password$") == []
-    # Masked until Show.
-    assert _style(inp, "webkitTextSecurity") == "disc"
-    box.locator(".pass-peek").click()
+    # In clear: what Generate made is what the input shows; no Show or Hide.
     assert _style(inp, "webkitTextSecurity") == "none"
-    assert box.locator(".pass-peek").inner_text() == "Hide"
+    assert box.locator(".pass-peek").count() == 0
+    assert "Show" not in box.locator(".pass-editor").inner_text()
+    assert "Hide" not in box.locator(".pass-editor").inner_text()
 
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
@@ -1725,6 +1734,54 @@ def test_save_is_enabled_only_for_a_new_value(open_page, which):
     assert _dev_password(p)["saves"] == []
 
 
+def _banner_seen(p: Page) -> list:
+    """Every state the restart banner shows, sampled until it has gone."""
+    return p.page.evaluate("""() => new Promise((done) => {
+        const seen = [];
+        const look = () => {
+          const b = document.querySelector('.restart-banner');
+          const main = document.querySelector('main.page');
+          const state = b ? [...b.classList].filter((c) => c !== 'restart-banner').join(' ') : '';
+          const last = seen[seen.length - 1];
+          const row = { state, text: b ? b.querySelector('.rb-text').textContent : '', inert: main.inert,
+            spinner: !!(b && b.querySelector('.rb-spin')), time: b && b.querySelector('.rb-time') ? b.querySelector('.rb-time').textContent : '' };
+          if (!last || last.state !== row.state || last.inert !== row.inert) seen.push(row);
+          if (seen.length > 1 && !b) return done(seen);
+          setTimeout(look, 50);
+        };
+        look();
+    })""")
+
+
+def _assert_restart_banner(p: Page, width: int, back: str):
+    """Through the whole restart: the banner at the top of the window with a
+    spinner and the seconds, the page under it inert (nothing to click or
+    focus) and dimmed; then Back for a few seconds; then the page as it was."""
+    banner = p.page.locator(".restart-banner")
+    banner.wait_for(timeout=3000)
+    assert banner.locator(".rb-text").inner_text() == "Restarting the App to apply the new password..."
+    assert banner.locator(".rb-spin").count() == 1
+    assert re.fullmatch(r"\d+ s", banner.locator(".rb-time").inner_text())
+    b = banner.bounding_box()
+    assert b["y"] == 0 and abs(b["width"] - width) < 1, b
+    assert _style(banner, "position") == "fixed"
+    main = p.page.locator("main.page")
+    assert main.evaluate("e => e.inert") is True
+    assert float(_style(main, "opacity")) < 0.6
+    # Nothing under it takes a click or the focus.
+    chev = p.page.locator("article.card button.chev").first
+    assert chev.evaluate("e => { e.focus(); return document.activeElement === e; }") is False
+    chev.click(force=True)  # an inert element ignores it
+    seen = _banner_seen(p)
+    states = [r["state"] for r in seen]
+    assert states[:3] == ["restarting", "back", ""], seen
+    assert seen[0]["inert"] is True and seen[0]["spinner"]
+    assert seen[1]["text"] == back and not seen[1]["inert"] and not seen[1]["spinner"]
+    assert main.evaluate("e => e.inert") is False
+    assert float(_style(main, "opacity")) == 1
+    assert_no_scroll(p)
+
+
 @pytest.mark.parametrize("which", list(PW_CARDS))
 @pytest.mark.parametrize("width", [1280, 390])
 @pytest.mark.parametrize("restarted_before", [False, True])
@@ -1744,14 +1801,8 @@ def test_after_save_the_row_has_the_new_password_without_a_reload(open_page, whi
     assert p.wait(lambda: inp.input_value() != "")
     new = inp.input_value()
     box.locator(".pass-save").click()
-    # Said at the top of the page, which stays while the cards show the
-    # App not answering; the editor has closed.
-    note = p.page.locator(".page-note")
-    assert p.wait(lambda: note.is_visible())
-    assert "restarts" in note.inner_text() and "comes back by itself" in note.inner_text()
+    _assert_restart_banner(p, width, "Back. The new password is in use.")
     assert _dev_password(p)["saves"] == [new]
-    assert p.wait(lambda: not note.is_visible(), timeout=15)
-    assert p.wait(lambda: p.page.locator(".toast").inner_text() == "The agent now has the new password.")
     box = by_id(p, PW_CARDS[which][0]).locator(".pass-edit")
     value = box.locator(".pass-val")
     assert value.inner_text() == DOTS12
@@ -1769,6 +1820,29 @@ def test_after_save_the_row_has_the_new_password_without_a_reload(open_page, whi
     assert box.locator(".pass-editor").count() == 0
     assert not box.locator(".pass-open").is_disabled()
 
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+@pytest.mark.parametrize("width", [1280, 390])
+def test_when_the_app_does_not_come_back_the_banner_says_so(open_page, which, width):
+    """The App stays away past the page's patience: the banner says to
+    refresh in a minute, the page under it works again, and the row has
+    what the App says (nothing yet, the old value kept)."""
+    p, c, box = _pass_on(open_page, which, "RESTART=600&RESTART_DELAY=0.2", width)
+    inp = _open_editor(box)
+    inp.fill("a-new-password-here")
+    box.locator(".pass-save").click()
+    banner = p.page.locator(".restart-banner")
+    banner.wait_for()
+    assert p.page.locator("main.page").evaluate("e => e.inert") is True
+    # Two minutes on, as the page sees it.
+    p.page.evaluate("Alpine.$data(document.body).pw.since -= 121000")
+    assert p.wait(lambda: banner.locator(".rb-text").inner_text()
+                  == "The App did not come back yet. Refresh in a minute.", timeout=8)
+    assert banner.locator(".rb-spin").count() == 0
+    assert p.page.locator("main.page").evaluate("e => e.inert") is False
+    assert not box.locator(".pass-open").is_disabled()
+    assert box.locator(".pass-val").inner_text() == DOTS12
+    assert_no_scroll(p)
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
 def test_a_typed_short_password_gets_a_gentle_note_and_still_saves(open_page, which):
@@ -1807,7 +1881,7 @@ def test_remove_password_asks_first_and_goes_back_to_not_set(open_page, which, w
     assert p.wait(lambda: _dev_password(p)["saves"] == [""])
     cid = PW_CARDS[which][0]
     assert p.wait(lambda: by_id(p, cid).locator(".pass-warn").count() == 1, timeout=10)
-    assert p.wait(lambda: p.page.locator(".toast").inner_text() == "The agent has no password now.")
+    assert p.wait(lambda: p.page.locator(".restart-banner").inner_text() == "Back. The App has no password now.")
     box = by_id(p, cid).locator(".pass-edit")
     assert box.locator(".pass-none").inner_text() == "Not set"
     assert box.locator(".pass-open").inner_text() == "Set a password"
@@ -1836,6 +1910,7 @@ PASS_SHOTS = [
     ("pass-4-editor-generated", "", "generate"),
     ("pass-5-editor-short", "", "short"),
     ("pass-6-remove-confirm", "", "remove"),
+    ("pass-7-restarting", "RESTART=600", "save"),
 ]
 
 
@@ -1856,8 +1931,15 @@ def test_password_screenshots(open_page):
                     inp.fill("abc")
                 if action == "remove":
                     box.locator(".pass-clear").click()
+                if action == "save":
+                    inp.fill("a-new-password-here")
+                    box.locator(".pass-save").click()
+                    p.page.locator(".restart-banner").wait_for()
                 p.page.wait_for_timeout(150)
-                c.locator(".conn").screenshot(path=str(SHOTS / f"{name}-{which}-{width}.png"))
+                if action == "save":
+                    p.page.screenshot(path=str(SHOTS / f"{name}-{which}-{width}.png"))
+                else:
+                    c.locator(".conn").screenshot(path=str(SHOTS / f"{name}-{which}-{width}.png"))
                 assert_no_scroll(p)
 
 
