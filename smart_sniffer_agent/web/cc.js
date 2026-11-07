@@ -125,9 +125,13 @@ function cc() {
     ui: { open: {}, confirm: null, copied: '', copiedText: '', toast: '', note: {}, pop: null },
     popOpenedAt: 0,
     // The agent's password (the App's token option), for Connect by hand.
-    // draft is the input: Generate fills it, nothing is saved until Save.
+    // editing: the editor is open (Set a password or Change); draft is its
+    // input, drawn masked until draftShown. Generate fills it, nothing is
+    // saved until Save.
     pw: { loaded: false, set: false, value: '', shown: false, draft: '', busy: false,
-      err: '', note: '', restarting: false, since: 0, run: '', confirmClear: false },
+      err: '', note: '', restarting: false, since: 0, run: '', confirmClear: false,
+      editing: false, draftShown: false },
+    pwBox: null, // the password block whose button opened the editor
 
     // ── Start and timers ────────────────────────────────────────────
     init() {
@@ -1001,7 +1005,7 @@ function cc() {
     // The password row under Connect by hand: dots until revealed; the
     // value opens the shared popover, whose Copy takes the real password.
     get pwText() {
-      if (!this.pw.set) return 'none';
+      if (!this.pw.set) return 'Not set';
       return this.pw.shown ? this.pw.value : PW_DOTS;
     },
     pwPop(ev) {
@@ -1012,17 +1016,95 @@ function cc() {
       this.pw.shown = !this.pw.shown;
       if (this.ui.pop && this.ui.pop.copy === this.pw.value) this.ui.pop = null;
     },
-    // Lines under the input: a short password (still saved), a Save that
-    // removes the password.
+    // Copy beside Show: the real password, never the dots. Where the
+    // browser refuses the clipboard, a hidden field holds it for the copy.
+    get pwCopyText() {
+      if (this.ui.copied !== 'pw') return 'Copy';
+      return this.ui.copiedText === 'copied' ? 'Copied' : 'Not copied';
+    },
+    async pwCopy() {
+      const text = this.pw.value;
+      let ok = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch (e) { ok = false; }
+      if (!ok) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        ta.remove();
+      }
+      this.ui.copied = 'pw';
+      this.ui.copiedText = ok ? 'copied' : 'selected';
+      clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => {
+        if (this.ui.copied === 'pw') this.ui.copied = '';
+      }, 1600);
+    },
+    // The editor opens from Set a password or Change with an empty input and
+    // the focus in it; Cancel or Esc closes it and puts the focus back.
+    pwOpen(ev) {
+      this.pwBox = ev && ev.currentTarget ? ev.currentTarget.closest('.pass-edit') : null;
+      this.pw.editing = true;
+      this.pw.draft = '';
+      this.pw.draftShown = false;
+      this.pw.confirmClear = false;
+      this.pw.err = '';
+      this.pw.note = '';
+      this.$nextTick(() => {
+        const input = this.pwBox && this.pwBox.querySelector('.pass-input');
+        if (input) input.focus();
+      });
+    },
+    pwClose() {
+      this.pw.editing = false;
+      this.pw.draft = '';
+      this.pw.draftShown = false;
+      this.pw.confirmClear = false;
+      this.$nextTick(() => this.pwFocusButton());
+    },
+    pwCancel() {
+      if (this.pw.busy) return;
+      this.pw.err = '';
+      this.pwClose();
+    },
+    // Back to the button that opened the editor (it may have been drawn
+    // again since), unless the focus has moved somewhere else on purpose.
+    pwFocusButton() {
+      const active = document.activeElement;
+      if (active && active !== document.body && document.contains(active)) return;
+      const box = this.pwBox && this.pwBox.isConnected ? this.pwBox : document;
+      const btn = box.querySelector('.pass-open');
+      if (btn && !btn.disabled) btn.focus();
+    },
+    // The line under the input: a short password still saves.
     get pwHint() {
       const draft = this.pw.draft.trim();
-      if (!draft) return this.pw.set ? 'Save with the box empty removes the password.' : '';
-      if (draft.length < PW_SHORT) return 'Short passwords are easy to guess. It still saves.';
+      if (draft && draft.length < PW_SHORT) return 'Short passwords are easy to guess. It still saves.';
       return '';
     },
+    // Save takes a new value only: something typed or generated that is not
+    // the password the agent already has. Removing it is its own button.
     get pwCanSave() {
       const draft = this.pw.draft.trim();
-      return !this.pw.busy && !this.pw.restarting && (draft ? draft !== this.pw.value : this.pw.set);
+      return !this.pw.busy && !this.pw.restarting && !!draft && draft !== this.pw.value;
+    },
+    // Remove password, in the editor when one is set: the first click asks
+    // (Remove password?), the second saves an empty password.
+    pwClear() {
+      if (!this.pw.set || this.pw.busy || this.pw.restarting) return;
+      if (!this.pw.confirmClear) {
+        this.pw.confirmClear = true;
+        return;
+      }
+      this.pwWrite('');
     },
     async pwGenerate() {
       this.pw.err = '';
@@ -1033,20 +1115,19 @@ function cc() {
     },
     async pwSave() {
       if (!this.pwCanSave) return;
-      // Removing the password takes a second click.
-      if (!this.pw.draft.trim() && !this.pw.confirmClear) {
-        this.pw.confirmClear = true;
-        return;
-      }
+      await this.pwWrite(this.pw.draft);
+    },
+    // Writes the password (empty removes it); the App restarts as in 1.0.
+    async pwWrite(password) {
       this.pw.confirmClear = false;
       this.pw.busy = true;
       this.pw.err = '';
       this.pw.note = '';
       const run = (this.info && this.info.started_at) || '';
-      const r = await this.request('app/password', { method: 'POST', body: { password: this.pw.draft } });
+      const r = await this.request('app/password', { method: 'POST', body: { password } });
       this.pw.busy = false;
       if (r.ok && r.data && r.data.saved) {
-        this.pw.draft = '';
+        this.pwClose();
         this.pw.restarting = true;
         this.pw.since = Date.now();
         this.pw.run = run;
@@ -1070,6 +1151,7 @@ function cc() {
         this.selfNext = 0;
         this.loadHa();
         this.showToast(this.pw.set ? 'The agent now has the new password.' : 'The agent has no password now.');
+        this.$nextTick(() => this.pwFocusButton());
         return;
       }
       if (Date.now() - this.pw.since > RESTART_GIVE_UP_MS) {

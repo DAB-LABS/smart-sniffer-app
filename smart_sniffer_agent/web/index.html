@@ -151,16 +151,27 @@
                       <span class="cp"><span class="cp-k" x-text="f.k"></span><span class="cp-v mono bign txt" role="button" tabindex="0" :aria-label="f.k + ' ' + f.v" x-text="f.v" @click="showExact($event, f.v, f.v)" @keydown.enter.prevent="showExact($event, f.v, f.v)" @keydown.space.prevent="showExact($event, f.v, f.v)"></span></span>
                     </template>
                     <template x-if="connect(c).password"><p class="conn-note">This agent wants its password (the token: line in its config)</p></template>
-                    <!-- The agent's password (the App's token option): dots
-                         until revealed, the value opens the popover with
-                         Copy. Generate fills the input; Save writes it and
-                         restarts the App. -->
+                    <!-- The agent's password (the App's token option), a row
+                         like Host and Port: dots with Show and Copy, or Not
+                         set with one short warning under it. One button
+                         opens the editor; the card is clean otherwise. The
+                         editor is a plain text input drawn masked, so
+                         password managers leave it alone; Generate sits
+                         beside it, not inside, where their icons go. Esc
+                         cancels, Enter saves, focus goes in and comes back
+                         to the button. -->
                     <template x-if="pw.loaded">
                       <div class="pass-edit">
-                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">none</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template></span>
-                        <template x-if="!pw.set"><p class="conn-note pass-warn">No password set: anyone on your network can read this box's drive data. Generate one or type your own.</p></template>
-                        <span class="pass-form"><input class="pass-input mono" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="New password" placeholder="Type a password or Generate" x-model="pw.draft" :disabled="pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm btn-quiet pass-gen" type="button" :disabled="pw.restarting" @click="pwGenerate()">Generate</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()" x-text="pw.confirmClear ? 'Remove password?' : 'Save'"></button></span>
-                        <template x-if="pwHint"><p class="conn-note pass-hint" x-text="pwHint"></p></template>
+                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template><template x-if="pw.set"><button class="link-btn pass-copy" type="button" @click="pwCopy($event)" x-text="pwCopyText"></button></template></span>
+                        <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
+                        <template x-if="!pw.editing"><span class="pass-acts"><button class="btn btn-sm pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></span></template>
+                        <template x-if="pw.editing">
+                          <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
+                            <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
+                            <template x-if="pw.draft"><span class="pass-sub"><button class="link-btn pass-peek" type="button" :aria-pressed="pw.draftShown ? 'true' : 'false'" :aria-label="pw.draftShown ? 'Hide the new password' : 'Show the new password'" @click="pw.draftShown = !pw.draftShown" x-text="pw.draftShown ? 'Hide' : 'Show'"></button><template x-if="pwHint"><span class="pass-hint" x-text="pwHint"></span></template></span></template>
+                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save</button></span>
+                          </div>
+                        </template>
                         <template x-if="pw.note && !pw.restarting"><p class="conn-note pass-note" role="status" x-text="pw.note"></p></template>
                         <template x-if="pw.err"><p class="conn-note pass-err" role="alert" x-text="pw.err"></p></template>
                       </div>
@@ -231,16 +242,27 @@
                       <span class="cp"><span class="cp-k" x-text="f.k"></span><span class="cp-v mono bign txt" role="button" tabindex="0" :aria-label="f.k + ' ' + f.v" x-text="f.v" @click="showExact($event, f.v, f.v)" @keydown.enter.prevent="showExact($event, f.v, f.v)" @keydown.space.prevent="showExact($event, f.v, f.v)"></span></span>
                     </template>
                     <template x-if="connect(c).password"><p class="conn-note">This agent wants its password (the token: line in its config)</p></template>
-                    <!-- The agent's password (the App's token option): dots
-                         until revealed, the value opens the popover with
-                         Copy. Generate fills the input; Save writes it and
-                         restarts the App. -->
+                    <!-- The agent's password (the App's token option), a row
+                         like Host and Port: dots with Show and Copy, or Not
+                         set with one short warning under it. One button
+                         opens the editor; the card is clean otherwise. The
+                         editor is a plain text input drawn masked, so
+                         password managers leave it alone; Generate sits
+                         beside it, not inside, where their icons go. Esc
+                         cancels, Enter saves, focus goes in and comes back
+                         to the button. -->
                     <template x-if="pw.loaded">
                       <div class="pass-edit">
-                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">none</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template></span>
-                        <template x-if="!pw.set"><p class="conn-note pass-warn">No password set: anyone on your network can read this box's drive data. Generate one or type your own.</p></template>
-                        <span class="pass-form"><input class="pass-input mono" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="New password" placeholder="Type a password or Generate" x-model="pw.draft" :disabled="pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm btn-quiet pass-gen" type="button" :disabled="pw.restarting" @click="pwGenerate()">Generate</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()" x-text="pw.confirmClear ? 'Remove password?' : 'Save'"></button></span>
-                        <template x-if="pwHint"><p class="conn-note pass-hint" x-text="pwHint"></p></template>
+                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template><template x-if="pw.set"><button class="link-btn pass-copy" type="button" @click="pwCopy($event)" x-text="pwCopyText"></button></template></span>
+                        <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
+                        <template x-if="!pw.editing"><span class="pass-acts"><button class="btn btn-sm pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></span></template>
+                        <template x-if="pw.editing">
+                          <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
+                            <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
+                            <template x-if="pw.draft"><span class="pass-sub"><button class="link-btn pass-peek" type="button" :aria-pressed="pw.draftShown ? 'true' : 'false'" :aria-label="pw.draftShown ? 'Hide the new password' : 'Show the new password'" @click="pw.draftShown = !pw.draftShown" x-text="pw.draftShown ? 'Hide' : 'Show'"></button><template x-if="pwHint"><span class="pass-hint" x-text="pwHint"></span></template></span></template>
+                            <span class="pass-btns"><template x-if="pw.set"><button class="btn btn-sm btn-quiet pass-clear" :class="{ armed: pw.confirmClear }" type="button" :disabled="pw.busy || pw.restarting" @click="pwClear()" x-text="pw.confirmClear ? 'Remove password?' : 'Remove password'"></button></template><button class="btn btn-sm btn-quiet pass-cancel" type="button" @click="pwCancel()">Cancel</button><button class="btn btn-sm btn-primary pass-save" type="button" :disabled="!pwCanSave" @click="pwSave()">Save</button></span>
+                          </div>
+                        </template>
                         <template x-if="pw.note && !pw.restarting"><p class="conn-note pass-note" role="status" x-text="pw.note"></p></template>
                         <template x-if="pw.err"><p class="conn-note pass-err" role="alert" x-text="pw.err"></p></template>
                       </div>

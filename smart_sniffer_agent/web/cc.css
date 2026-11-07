@@ -2,9 +2,10 @@
    Black, white and grey. Four colour exceptions, muted, defined once below:
    --att   Attention: the word, FAILED, its chevron, the agent dot, the health box's
            stroke and the labels and values of rows that caused it, and the
-           trash's Remove? (and Remove here, with its Home Assistant twin) while
-           it waits for its second click;
-   --maybe Maybe: the same places, for warnings;
+           trash's Remove? (and Remove here, with its Home Assistant twin, and
+           the password's Remove password?) while it waits for its second click;
+   --maybe Maybe: the same places, for warnings, and the Not set of the
+           agent's password under Connect by hand;
    --ok    Health OK, its chevron and its health box, and the agent dot;
    --ha    the exit icon of something in Home Assistant, nowhere else.
    Space is not health: disk space bars are grey only. */
@@ -646,18 +647,40 @@ table.attrs .thr-in.pending { color: var(--paper); font-weight: 700; }
 .numpop .copy, .numpop .copied { flex: none; }
 .numpop .copied { color: var(--dim); }
 
-/* App 1.0: the agent's password under Connect by hand. The value opens the
-   popover like Host and Port; the input, Generate and Save sit under it. */
-.pass-edit { flex-basis: 100%; display: grid; gap: 4px; padding-top: 4px; min-width: 0; }
-.pass-row { flex-wrap: wrap; gap: 5px 8px; }
-.pass-none { color: var(--dim); -webkit-user-select: none; user-select: none; }
-.pass-reveal { font-size: 0.72rem; color: var(--grey); }
-.pass-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.pass-input { flex: 1 1 14em; min-width: 0; padding: 3px 7px; font-size: 0.74rem; color: var(--paper);
-  background: var(--panel-2); border: 1px solid var(--rule-2); border-radius: 4px; }
-.pass-input:focus { outline: none; border-color: var(--grey); }
-.pass-warn { color: var(--grey); }
+/* App 1.1: the agent's password under Connect by hand. A row like Host
+   and Port (Show and Copy beside the dots, or Not set in the warning colour
+   with one short line under it), then one button that opens the editor:
+   the input full width with Generate beside it, a line for Show and the
+   hint, then Remove password (when one is set), Cancel and Save on the
+   right. The input is plain text drawn masked, and keeps room on its right
+   for a password manager's icon. */
+.pass-edit { flex-basis: 100%; display: grid; gap: 5px; padding-top: 2px; min-width: 0; }
+.pass-row { flex-wrap: wrap; gap: 5px 10px; }
+.pass-none { color: var(--maybe); font-size: 0.72rem; -webkit-user-select: none; user-select: none; }
+.pass-reveal, .pass-copy, .pass-peek { font-size: 0.72rem; color: var(--grey); white-space: nowrap; }
+.pass-warn { margin-top: -3px; color: var(--dim); }
+.pass-acts { display: flex; gap: 8px; padding-top: 1px; }
+.pass-editor { display: grid; gap: 6px; padding: 8px; margin-top: 1px; min-width: 0;
+  border: 1px solid var(--rule); border-radius: 4px; background: var(--panel-2); }
+.pass-field { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.pass-input { flex: 1 1 auto; width: 100%; min-width: 0; padding: 4px 30px 4px 8px; font-size: 0.78rem; color: var(--paper);
+  background: #000; border: 1px solid var(--rule-2); border-radius: 3px; }
+.pass-input::placeholder { color: var(--dim); }
+.pass-input:focus { outline: none; border-color: var(--paper); }
+.pass-input.masked { -webkit-text-security: disc; }
+.pass-gen { flex: none; justify-content: center; }
+.pass-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; font-size: 0.72rem; }
+.pass-hint { color: var(--dim); }
+.pass-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.pass-clear { margin-right: auto; }
+.pass-clear.armed, .pass-clear.armed:hover { color: var(--att); border-color: var(--att); }
 .pass-err { color: var(--paper); }
+/* At phone width every control is a 44 px target. */
+@media (max-width: 760px) {
+  .pass-edit .btn { min-height: 44px; padding-left: 14px; padding-right: 14px; }
+  .pass-edit .link-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .pass-input { min-height: 44px; font-size: 16px; }
+}
 /* App 1.0: which thresholds judged a drive, in its footer on the right,
    muted like Last seen */
 .thr-src { position: relative; margin-left: auto; font-family: var(--mono); font-size: 0.7rem; color: var(--dim); white-space: nowrap; }

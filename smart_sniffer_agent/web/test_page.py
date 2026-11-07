@@ -168,9 +168,9 @@ COLOUR_AUDIT = """
   const want = { att: 'rgb(204, 107, 99)', maybe: 'rgb(204, 159, 82)', ok: 'rgb(93, 163, 114)', blue: 'rgb(3, 169, 244)' };
   const allowed = {
     att: (el) => !!el.closest('.h-att, .h-fail b, .chev.attention, .hbox.attention, .agent-dot.down, .pw-row.crit .lb, .pw-row.crit .pw-val, '
-      + '.kv > div.crit .lb, .kv > div.crit .v, table.attrs tr.crit'),
+      + '.kv > div.crit .lb, .kv > div.crit .v, table.attrs tr.crit, .pass-clear.armed'),
     maybe: (el) => !!el.closest('.h-maybe, .chev.maybe, .hbox.maybe, .pw-row.warn .lb, .pw-row.warn .pw-val, '
-      + '.kv > div.warn .lb, .kv > div.warn .v, table.attrs tr.warn'),
+      + '.kv > div.warn .lb, .kv > div.warn .v, table.attrs tr.warn, .pass-none'),
     ok: (el) => !!el.closest('.h-ok, .chev.ok, .hbox.ok, .agent-dot.up'),
     blue: () => false,  // no exit icons on this page: nothing is blue
   };
@@ -1390,9 +1390,16 @@ def test_the_serial_shows_masked_and_its_popover_holds_it_whole(open_page, width
         assert p.wait(lambda: pop.count() == 0)
 
 
-# ── The agent's password under Connect by hand (App 1.0) ────────────────────
+# ── The agent's password under Connect by hand (App 1.1 layout) ─────────────
+# The block is in the drive card's Details and, again, in the pool card's:
+# every test runs on both.
 
 DOTS12 = "•" * 12
+PW_CARDS = {"drive": (NVME, ""), "pool": (POOL, "POOL=online")}
+
+
+def _flags(which: str, flags: str = "") -> str:
+    return "&".join(f for f in (PW_CARDS[which][1], flags) if f)
 
 
 def _pass(p: Page, cid: str = NVME):
@@ -1405,123 +1412,371 @@ def _pass(p: Page, cid: str = NVME):
     return c, box
 
 
+def _pass_on(open_page, which: str, flags: str = "", width: int = 1280):
+    p = open_page(_flags(which, flags), width)
+    c, box = _pass(p, PW_CARDS[which][0])
+    return p, c, box
+
+
 def _dev_password(p: Page) -> dict:
     with urllib.request.urlopen(f"{p.base}/dev/password?{p.flags}", timeout=5) as resp:
         return json.loads(resp.read())
 
 
-def test_password_row_shows_dots_reveals_and_copies(open_page):
-    p = open_page()
+def _focused_class(p: Page) -> str:
+    return p.page.evaluate("document.activeElement ? document.activeElement.className : ''")
+
+
+def _style(loc, prop: str) -> str:
+    return loc.evaluate(f"e => getComputedStyle(e).{prop}")
+
+
+def _open_editor(box):
+    box.locator(".pass-open").click()
+    box.locator(".pass-editor").wait_for()
+    return box.locator(".pass-input")
+
+
+def _assert_targets(box, width: int):
+    """At 390 px every control in the block is a 44 px target."""
+    if width != 390:
+        return
+    for el in box.locator("button:visible, input:visible").all():
+        r = el.bounding_box()
+        assert r["height"] >= 44 - 0.5, (el.evaluate("e => e.outerHTML.slice(0, 80)"), r)
+        assert r["width"] >= 44 - 0.5, (el.evaluate("e => e.outerHTML.slice(0, 80)"), r)
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+@pytest.mark.parametrize("width", [1280, 390])
+def test_password_set_is_a_row_like_host_and_port(open_page, which, width):
+    """Set: Password, the dots, Show and Copy, in the Host and Port rows'
+    type; one Change button under it; no warning, no input."""
+    p, c, box = _pass_on(open_page, which, width=width)
     p.ctx.grant_permissions(["clipboard-read", "clipboard-write"])
-    c, box = _pass(p)
-    # Under Connect by hand, after host and port.
     order = c.locator(".conn > *").evaluate_all("els => els.map(e => e.className)")
     assert order.index("pass-edit") > max(i for i, cls in enumerate(order) if cls == "cp")
+    host = c.locator(".conn > .cp", has_text="Host")
+    key = box.locator(".pass-row .cp-k")
+    assert key.inner_text() == "Password"
+    for prop in ("color", "fontSize", "fontFamily"):
+        assert _style(key, prop) == _style(host.locator(".cp-k"), prop), prop
     value = box.locator(".pass-val")
-    assert box.locator(".pass-row .cp-k").inner_text() == "Password"
     assert value.inner_text() == DOTS12
+    for prop in ("color", "fontSize", "fontFamily"):
+        assert _style(value, prop) == _style(host.locator(".cp-v"), prop), prop
     assert "sneaky" not in c.inner_text()
     assert box.locator(".pass-warn").count() == 0
-    # The shared popover, as for host and port: Copy takes the real password.
+    assert box.locator(".pass-input, .pass-editor").count() == 0
+    assert box.locator(".pass-open").inner_text() == "Change"
+    # Show and Hide.
+    reveal = box.locator(".pass-reveal")
+    reveal.click()
+    assert value.inner_text() == "sneaky-4821-trenchcoat-falcon"
+    assert reveal.inner_text() == "Hide" and reveal.get_attribute("aria-pressed") == "true"
+    reveal.click()
+    assert value.inner_text() == DOTS12
+    # Copy takes the real password, never the dots.
+    box.locator(".pass-copy").click()
+    assert p.wait(lambda: box.locator(".pass-copy").inner_text() == "Copied")
+    assert p.page.evaluate("navigator.clipboard.readText()") == "sneaky-4821-trenchcoat-falcon"
+    assert p.wait(lambda: box.locator(".pass-copy").inner_text() == "Copy", timeout=4)
+    # The value still opens the shared popover, as Host and Port do.
     value.click()
     pop = p.page.locator(".numpop")
     pop.wait_for()
     assert pop.locator(".cp-v").text_content() == DOTS12
-    pop.locator("button.copy").click()
-    assert p.wait(lambda: pop.locator(".copied").is_visible())
-    assert p.page.evaluate("navigator.clipboard.readText()") == "sneaky-4821-trenchcoat-falcon"
     value.click()
     assert p.wait(lambda: pop.count() == 0)
-    # Show and Hide.
-    box.locator(".pass-reveal").click()
-    assert value.inner_text() == "sneaky-4821-trenchcoat-falcon"
-    assert box.locator(".pass-reveal").inner_text() == "Hide"
-    box.locator(".pass-reveal").click()
-    assert value.inner_text() == DOTS12
+    _assert_targets(box, width)
+    assert_colours(p)
+    assert_no_dashes(p)
     assert_no_scroll(p)
+    assert_inside_cards(p)
+    if width < 760:
+        assert_no_overflow(p)
 
 
-def test_generate_fills_the_input_and_saves_nothing(open_page):
-    p = open_page()
-    c, box = _pass(p)
+@pytest.mark.parametrize("which", list(PW_CARDS))
+@pytest.mark.parametrize("width", [1280, 390])
+def test_password_not_set_says_so_in_the_row_and_warns_under_it(open_page, which, width):
+    """Not set: Not set in the warning colour in the row, the warning on one
+    short line directly under it, then Set a password."""
+    p, c, box = _pass_on(open_page, which, "PASSWORD=none", width)
+    none = box.locator(".pass-none")
+    assert none.inner_text() == "Not set"
+    assert _style(none, "color") == MAYBE
+    assert box.locator(".pass-reveal, .pass-copy, .pass-val").count() == 0
+    warn = box.locator(".pass-warn")
+    assert warn.inner_text() == "Anyone on your network can read this box's drive data."
+    assert _style(warn, "color") == DIM
+    row, w, btn = (box.locator(sel).bounding_box() for sel in (".pass-row", ".pass-warn", ".pass-open"))
+    assert row["y"] + row["height"] <= w["y"] + 1 <= btn["y"] + 1, (row, w, btn)
+    # Directly under the row: nothing between them, and one line.
+    kids = box.evaluate("e => [...e.children].filter(k => k.tagName !== 'TEMPLATE').map(k => k.className)")
+    assert kids[:3] == ["cp pass-row", "conn-note pass-warn", "pass-acts"], kids
+    if width == 1280:
+        assert w["height"] < 2 * float(_style(warn, "fontSize")[:-2]) * 1.45, w
+    assert box.locator(".pass-open").inner_text() == "Set a password"
+    assert box.locator(".pass-input").count() == 0
+    _assert_targets(box, width)
+    assert_colours(p)
+    assert_no_dashes(p)
+    assert_no_scroll(p)
+    assert_inside_cards(p)
+    if width < 760:
+        assert_no_overflow(p)
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_editor_opens_with_the_focus_in_it_and_generate_beside_the_input(open_page, which, width):
+    p, c, box = _pass_on(open_page, which, width=width)
+    inp = _open_editor(box)
+    assert box.locator(".pass-open").count() == 0
+    assert p.wait(lambda: _focused_class(p).startswith("pass-input"))
+    # A plain text input drawn masked, which password managers leave alone.
+    attrs = inp.evaluate("""e => ({type: e.type, ac: e.getAttribute('autocomplete'), ph: e.placeholder,
+        op: e.hasAttribute('data-1p-ignore'), lp: e.getAttribute('data-lpignore'), bw: e.hasAttribute('data-bwignore'),
+        mask: getComputedStyle(e).webkitTextSecurity, font: getComputedStyle(e).fontFamily,
+        pr: parseFloat(getComputedStyle(e).paddingRight)})""")
+    assert attrs["type"] == "text" and attrs["ac"] == "off" and attrs["ph"] == "New password", attrs
+    assert attrs["op"] and attrs["lp"] == "true" and attrs["bw"], attrs
+    assert attrs["mask"] == "disc", attrs
+    assert "monospace" in attrs["font"] or "Mono" in attrs["font"], attrs
+    # Room on the right for a password manager's icon.
+    assert attrs["pr"] >= 24, attrs
+    # The placeholder is not cut off.
+    assert inp.evaluate("""e => { const c = document.createElement('canvas').getContext('2d');
+        const s = getComputedStyle(e); c.font = s.fontSize + ' ' + s.fontFamily;
+        return c.measureText(e.placeholder).width <= e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }""")
+    # Generate beside the input, not inside it, on the same line; a
+    # different look from Save.
+    gen, ib = box.locator(".pass-gen").bounding_box(), inp.bounding_box()
+    assert gen["x"] >= ib["x"] + ib["width"], (gen, ib)
+    assert abs((gen["y"] + gen["height"] / 2) - (ib["y"] + ib["height"] / 2)) < 2, (gen, ib)
+    save = box.locator(".pass-save")
+    assert _style(box.locator(".pass-gen"), "backgroundColor") != _style(save, "backgroundColor") or \
+        _style(box.locator(".pass-gen"), "borderTopColor") != _style(save, "borderTopColor")
+    # Cancel and Save at the bottom right, Save last; Save waits for a value.
+    btns = box.locator(".pass-btns button").all_inner_texts()
+    assert btns == ["Remove password", "Cancel", "Save"], btns
+    eb, sb = box.locator(".pass-editor").bounding_box(), save.bounding_box()
+    assert eb["x"] + eb["width"] - (sb["x"] + sb["width"]) < 12, (eb, sb)
+    assert sb["y"] > ib["y"] + ib["height"]
+    assert save.is_disabled()
+    _assert_targets(box, width)
+    assert_colours(p)
+    assert_no_scroll(p)
+    assert_inside_cards(p)
+    if width < 760:
+        assert_no_overflow(p)
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_esc_and_cancel_close_the_editor_and_put_the_focus_back(open_page, which):
+    p, c, box = _pass_on(open_page, which)
+    inp = _open_editor(box)
+    inp.fill("half-typed")
+    p.page.keyboard.press("Escape")
+    assert p.wait(lambda: box.locator(".pass-editor").count() == 0)
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+    # Opened again: empty, as if nothing had been typed.
+    inp = _open_editor(box)
+    assert inp.input_value() == ""
+    inp.fill("typed-again")
+    box.locator(".pass-cancel").click()
+    assert p.wait(lambda: box.locator(".pass-editor").count() == 0)
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+    assert box.locator(".pass-val").inner_text() == DOTS12
+    # Esc on a button inside the editor cancels too.
+    _open_editor(box)
+    box.locator(".pass-gen").focus()
+    p.page.keyboard.press("Escape")
+    assert p.wait(lambda: box.locator(".pass-editor").count() == 0)
+    assert _dev_password(p)["saves"] == []
+    assert p.api("POST", r"/app/password$") == []
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_keyboard_only_set_a_password(open_page, which):
+    """Not set, keyboard only: Tab to Set a password, Enter opens the editor
+    with the focus in the input, Tab reaches Generate, Enter in the input
+    saves."""
+    p, c, box = _pass_on(open_page, which, "PASSWORD=none&RESTART=0.3")
+    box.locator(".pass-open").focus()
+    p.page.keyboard.press("Enter")
+    assert p.wait(lambda: _focused_class(p).startswith("pass-input"))
+    p.page.keyboard.press("Tab")
+    assert _focused_class(p).startswith("btn btn-sm pass-gen")
+    p.page.keyboard.press("Enter")
+    inp = box.locator(".pass-input")
+    assert p.wait(lambda: inp.input_value() != "")
+    assert box.locator(".pass-btns button").all_inner_texts() == ["Cancel", "Save"]
+    new = inp.input_value()
+    inp.focus()
+    p.page.keyboard.press("Enter")
+    assert p.wait(lambda: _dev_password(p)["saves"] == [new])
+    # Back after the restart: Change, with the focus on it.
+    assert p.wait(lambda: by_id(p, PW_CARDS[which][0]).locator(".pass-open").inner_text() == "Change", timeout=10)
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_generate_fills_the_input_and_saves_nothing(open_page, which):
+    p, c, box = _pass_on(open_page, which)
+    inp = _open_editor(box)
     save = box.locator(".pass-save")
     seen = set()
     for _ in range(3):
         box.locator(".pass-gen").click()
-        assert p.wait(lambda: box.locator(".pass-input").input_value() not in ("", *seen))
-        seen.add(box.locator(".pass-input").input_value())
+        assert p.wait(lambda: inp.input_value() not in ("", *seen))
+        seen.add(inp.input_value())
     for value in seen:
         assert re.fullmatch(r"(\d{4}-)?[a-z]+-(\d{4}-)?[a-z]+-(\d{4}-)?[a-z]+(-\d{4})?", value), value
     assert not save.is_disabled()
     assert _dev_password(p)["saves"] == []
     assert p.api("POST", r"/app/password$") == []
+    # Masked until Show.
+    assert _style(inp, "webkitTextSecurity") == "disc"
+    box.locator(".pass-peek").click()
+    assert _style(inp, "webkitTextSecurity") == "none"
+    assert box.locator(".pass-peek").inner_text() == "Hide"
 
 
-def test_save_restarts_and_the_page_comes_back_by_itself(open_page):
-    p = open_page("RESTART=2")
-    c, box = _pass(p)
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_save_is_enabled_only_for_a_new_value(open_page, which):
+    p, c, box = _pass_on(open_page, which)
+    inp = _open_editor(box)
+    save = box.locator(".pass-save")
+    assert save.is_disabled()
+    inp.fill("sneaky-4821-trenchcoat-falcon")  # the one it has
+    assert save.is_disabled()
+    inp.fill("   ")
+    assert save.is_disabled()
+    p.page.keyboard.press("Enter")
+    inp.fill("a-new-one-entirely")
+    assert not save.is_disabled()
+    inp.fill("")
+    assert save.is_disabled()
+    p.page.keyboard.press("Enter")
+    p.page.wait_for_timeout(200)
+    assert _dev_password(p)["saves"] == []
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_save_restarts_and_the_page_comes_back_by_itself(open_page, which):
+    p, c, box = _pass_on(open_page, which, "RESTART=2")
+    inp = _open_editor(box)
     box.locator(".pass-gen").click()
-    assert p.wait(lambda: box.locator(".pass-input").input_value() != "")
-    new = box.locator(".pass-input").input_value()
+    assert p.wait(lambda: inp.input_value() != "")
+    new = inp.input_value()
     box.locator(".pass-save").click()
     # Said at the top of the page, which stays while the cards show the
-    # App not answering.
+    # App not answering; the editor has closed.
     note = p.page.locator(".page-note")
     assert p.wait(lambda: note.is_visible())
     assert "restarts" in note.inner_text() and "comes back by itself" in note.inner_text()
     assert _dev_password(p)["saves"] == [new]
     # The App comes back on its own; the page reads the new password.
     assert p.wait(lambda: not note.is_visible(), timeout=15)
-    c, box = _pass(p)
+    c, box = _pass(p, PW_CARDS[which][0])
     assert p.wait(lambda: p.page.locator(".toast").inner_text() == "The agent now has the new password.")
     box.locator(".pass-reveal").click()
     assert box.locator(".pass-val").inner_text() == new
-    assert not box.locator(".pass-input").is_disabled()
+    assert box.locator(".pass-editor").count() == 0
+    assert not box.locator(".pass-open").is_disabled()
 
 
-def test_a_typed_short_password_gets_a_gentle_note_and_still_saves(open_page):
-    p = open_page("RESTART=0.2")
-    c, box = _pass(p)
-    box.locator(".pass-input").fill("abc")
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_a_typed_short_password_gets_a_gentle_note_and_still_saves(open_page, which):
+    p, c, box = _pass_on(open_page, which, "RESTART=0.2")
+    inp = _open_editor(box)
+    inp.fill("abc")
     assert "easy to guess" in box.locator(".pass-hint").inner_text()
+    inp.fill("a-much-longer-password")
+    assert box.locator(".pass-hint").count() == 0
+    inp.fill("abc")
     box.locator(".pass-save").click()
     assert p.wait(lambda: _dev_password(p)["saves"] == ["abc"])
-    box.locator(".pass-input").fill("a-much-longer-password")
-    assert box.locator(".pass-hint").count() == 0
 
 
-def test_no_password_shows_the_warning_and_clearing_goes_back_to_it(open_page):
-    p = open_page("PASSWORD=none")
-    c, box = _pass(p)
-    warn = box.locator(".pass-warn")
-    assert warn.inner_text() == ("No password set: anyone on your network can read this box's drive data. "
-                                 "Generate one or type your own.")
-    assert box.locator(".pass-none").inner_text() == "none"
-    assert box.locator(".pass-reveal").count() == 0
-    assert box.locator(".pass-save").is_disabled()  # nothing to clear
-    p2 = open_page("RESTART=0.2")
-    c2, box2 = _pass(p2)
-    assert box2.locator(".pass-warn").count() == 0
-    assert "removes the password" in box2.locator(".pass-hint").inner_text()
-    # A second click removes it: the first asks.
-    box2.locator(".pass-save").click()
-    assert box2.locator(".pass-save").inner_text() == "Remove password?"
-    p2.page.wait_for_timeout(200)
-    assert _dev_password(p2)["saves"] == []
-    box2.locator(".pass-save").click()
-    assert p2.wait(lambda: _dev_password(p2)["saves"] == [""])
-    assert p2.wait(lambda: by_id(p2, NVME).locator(".pass-warn").count() == 1, timeout=10)
-    assert p2.wait(lambda: p2.page.locator(".toast").inner_text() == "The agent has no password now.")
+@pytest.mark.parametrize("which", list(PW_CARDS))
+@pytest.mark.parametrize("width", [1280, 390])
+def test_remove_password_asks_first_and_goes_back_to_not_set(open_page, which, width):
+    """The 1.0 clear path, from the editor: Remove password, then Remove
+    password? (the confirm), then it is gone and the row says Not set."""
+    p, c, box = _pass_on(open_page, which, "RESTART=0.2", width)
+    _open_editor(box)
+    clear = box.locator(".pass-clear")
+    assert clear.inner_text() == "Remove password"
+    clear.click()
+    assert clear.inner_text() == "Remove password?"
+    assert _style(clear, "color") == ATT
+    assert_colours(p)
+    p.page.wait_for_timeout(200)
+    assert _dev_password(p)["saves"] == []
+    # Typing takes the question back.
+    box.locator(".pass-input").fill("x")
+    assert clear.inner_text() == "Remove password"
+    box.locator(".pass-input").fill("")
+    clear.click()
+    clear.click()
+    assert p.wait(lambda: _dev_password(p)["saves"] == [""])
+    cid = PW_CARDS[which][0]
+    assert p.wait(lambda: by_id(p, cid).locator(".pass-warn").count() == 1, timeout=10)
+    assert p.wait(lambda: p.page.locator(".toast").inner_text() == "The agent has no password now.")
+    box = by_id(p, cid).locator(".pass-edit")
+    assert box.locator(".pass-none").inner_text() == "Not set"
+    assert box.locator(".pass-open").inner_text() == "Set a password"
+    # Nothing to remove when none is set.
+    _open_editor(box)
+    assert box.locator(".pass-clear").count() == 0
 
 
-def test_a_refused_password_says_why(open_page):
-    p = open_page()
-    c, box = _pass(p)
-    box.locator(".pass-input").evaluate("e => { e.value = 'a\\ttab'; e.dispatchEvent(new Event('input')); }")
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_a_refused_password_says_why(open_page, which):
+    p, c, box = _pass_on(open_page, which)
+    inp = _open_editor(box)
+    inp.evaluate("e => { e.value = 'a\\ttab'; e.dispatchEvent(new Event('input')); }")
     box.locator(".pass-save").click()
     assert p.wait(lambda: box.locator(".pass-err").count() == 1)
     assert "control characters" in box.locator(".pass-err").inner_text()
     assert _dev_password(p)["saves"] == []
+    # The editor stays open with what was typed.
+    assert box.locator(".pass-input").input_value() == "a\ttab"
+
+
+PASS_SHOTS = [
+    ("pass-1-not-set", "PASSWORD=none", None),
+    ("pass-2-set", "", None),
+    ("pass-3-editor-not-set", "PASSWORD=none", "open"),
+    ("pass-4-editor-generated", "", "generate"),
+    ("pass-5-editor-short", "", "short"),
+    ("pass-6-remove-confirm", "", "remove"),
+]
+
+
+def test_password_screenshots(open_page):
+    """One picture of Connect by hand per password state, card and width
+    (pass-4-editor-generated-pool-390.png), in PAGE_SHOTS."""
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    for width in WIDTHS:
+        for which in PW_CARDS:
+            for name, flags, action in PASS_SHOTS:
+                p, c, box = _pass_on(open_page, which, flags, width)
+                if action:
+                    inp = _open_editor(box)
+                if action == "generate":
+                    box.locator(".pass-gen").click()
+                    assert p.wait(lambda: inp.input_value() != "")
+                if action == "short":
+                    inp.fill("abc")
+                if action == "remove":
+                    box.locator(".pass-clear").click()
+                p.page.wait_for_timeout(150)
+                c.locator(".conn").screenshot(path=str(SHOTS / f"{name}-{which}-{width}.png"))
+                assert_no_scroll(p)
 
 
 @pytest.mark.parametrize("source,short,long", [
