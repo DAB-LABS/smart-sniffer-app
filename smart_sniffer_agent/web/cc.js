@@ -128,9 +128,9 @@ function cc() {
     // editing: the editor is open (Set a password or Change); draft is its
     // input, drawn masked until draftShown. Generate fills it, nothing is
     // saved until Save.
-    pw: { loaded: false, set: false, value: '', shown: false, draft: '', busy: false,
+    pw: { loaded: false, set: false, value: '', draft: '', busy: false,
       err: '', note: '', restarting: false, since: 0, run: '', confirmClear: false,
-      editing: false, draftShown: false },
+      editing: false, draftShown: false, expect: '' },
     pwBox: null, // the password block whose button opened the editor
 
     // ── Start and timers ────────────────────────────────────────────
@@ -185,6 +185,9 @@ function cc() {
           init.headers['Content-Type'] = 'application/json';
           init.body = JSON.stringify(opts.body);
         }
+        // Never from a cache: the password and the App's run must be
+        // what the App says now.
+        init.cache = 'no-store';
         const resp = await fetch(this.baseUrl + url, init);
         let data = null;
         try { data = await resp.json(); } catch (e) { data = null; }
@@ -201,12 +204,17 @@ function cc() {
       return r.ok && r.data ? r.data : null;
     },
 
+    // The password as the App has it now. Returns the answer, or null.
     async loadPassword() {
       const r = await this.request('app/password');
-      if (!r.ok || !r.data) return;
+      if (!r.ok || !r.data) return null;
+      const value = typeof r.data.password === 'string' ? r.data.password : '';
+      // A popover still open on the old password closes.
+      if (this.ui.pop && this.pw.value !== value && this.ui.pop.copy === this.pw.value) this.ui.pop = null;
       this.pw.loaded = true;
       this.pw.set = !!r.data.set;
-      this.pw.value = typeof r.data.password === 'string' ? r.data.password : '';
+      this.pw.value = value;
+      return r.data;
     },
 
     // This box's drives every 30 seconds; every 8 while its agent does not
@@ -1002,51 +1010,16 @@ function cc() {
       if (i.mdns_name) fields.push({ k: 'mDNS', v: i.mdns_name });
       return { fields: fields.filter((f) => f.v), password: false };
     },
-    // The password row under Connect by hand: dots until revealed; the
-    // value opens the shared popover, whose Copy takes the real password.
+    // The password row under Connect by hand: fixed dots, like a masked
+    // serial. A click (Enter or Space) opens the shared popover with the
+    // whole password and Copy; nothing reveals it on hover.
     get pwText() {
       if (!this.pw.set) return 'Not set';
-      return this.pw.shown ? this.pw.value : PW_DOTS;
+      return PW_DOTS;
     },
     pwPop(ev) {
       if (!this.pw.set) return;
-      this.showExact(ev, this.pwText, this.pw.value);
-    },
-    pwToggle() {
-      this.pw.shown = !this.pw.shown;
-      if (this.ui.pop && this.ui.pop.copy === this.pw.value) this.ui.pop = null;
-    },
-    // Copy beside Show: the real password, never the dots. Where the
-    // browser refuses the clipboard, a hidden field holds it for the copy.
-    get pwCopyText() {
-      if (this.ui.copied !== 'pw') return 'Copy';
-      return this.ui.copiedText === 'copied' ? 'Copied' : 'Not copied';
-    },
-    async pwCopy() {
-      const text = this.pw.value;
-      let ok = false;
-      try {
-        if (navigator.clipboard && window.isSecureContext) {
-          await navigator.clipboard.writeText(text);
-          ok = true;
-        }
-      } catch (e) { ok = false; }
-      if (!ok) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-        document.body.appendChild(ta);
-        ta.select();
-        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-        ta.remove();
-      }
-      this.ui.copied = 'pw';
-      this.ui.copiedText = ok ? 'copied' : 'selected';
-      clearTimeout(this.copyTimer);
-      this.copyTimer = setTimeout(() => {
-        if (this.ui.copied === 'pw') this.ui.copied = '';
-      }, 1600);
+      this.showExact(ev, this.pw.value, this.pw.value);
     },
     // The editor opens from Set a password or Change with an empty input and
     // the focus in it; Cancel or Esc closes it and puts the focus back.
@@ -1123,7 +1096,10 @@ function cc() {
       this.pw.busy = true;
       this.pw.err = '';
       this.pw.note = '';
-      const run = (this.info && this.info.started_at) || '';
+      // The run this Save restarts: asked now, since the App may have
+      // restarted on its own since the page last read it.
+      const now = await this.loadInfo();
+      const run = (now && now.started_at) || (this.info && this.info.started_at) || '';
       const r = await this.request('app/password', { method: 'POST', body: { password } });
       this.pw.busy = false;
       if (r.ok && r.data && r.data.saved) {
@@ -1131,6 +1107,7 @@ function cc() {
         this.pw.restarting = true;
         this.pw.since = Date.now();
         this.pw.run = run;
+        this.pw.expect = String(password).trim();
         this.pw.note = 'Saved. The App restarts so the agent uses it; this page comes back by itself.';
         setTimeout(() => this.pwWait(), RESTART_POLL_MS);
         return;
@@ -1142,12 +1119,15 @@ function cc() {
       this.pw.err = (r.data && r.data.message) || 'It was not saved. The App log may say why.';
     },
     // After a save: wait for the App's new run, then read everything again.
+    // Done only when the new run answers with the password that was saved,
+    // so the row never keeps showing the old one.
     async pwWait() {
       const info = await this.loadInfo();
-      if (info && info.started_at && info.started_at !== this.pw.run) {
+      const fresh = info && info.started_at && info.started_at !== this.pw.run
+        ? await this.loadPassword() : null;
+      if (fresh && (fresh.password || '') === this.pw.expect) {
         this.pw.restarting = false;
         this.pw.note = '';
-        await this.loadPassword();
         this.selfNext = 0;
         this.loadHa();
         this.showToast(this.pw.set ? 'The agent now has the new password.' : 'The agent has no password now.');
@@ -1158,6 +1138,7 @@ function cc() {
         this.pw.restarting = false;
         this.pw.note = '';
         this.pw.err = 'The App has not come back. Check the App log.';
+        await this.loadPassword();
         return;
       }
       setTimeout(() => this.pwWait(), RESTART_POLL_MS);

@@ -43,7 +43,11 @@ Referer.
     THRESHOLDS      app | integration |       which thresholds the drives say judged them;
                     pending                   pending: the App's first answer not in yet
     RESTART         seconds                   how long the App is down after a password
-                                              Save (default 1.5); its run id then changes
+                                              Save (default 1.5); its run id then changes.
+                                              As in the real App, the old run keeps
+                                              answering, with the old password, for
+                                              RESTART_DELAY seconds after the Save
+    RESTART_DELAY   seconds                   (default 0.3) before it goes down
     LATENCY         seconds                   added to every route (default 0.02)
     SELF_DELAY      seconds                   added to fleet/hosts/self/drives only (default 0):
                                               the page before this machine's first answer
@@ -116,6 +120,7 @@ DEFAULTS = {
     "PASSWORD": "sneaky-4821-trenchcoat-falcon",
     "THRESHOLDS": "app",
     "RESTART": "1.5",
+    "RESTART_DELAY": "0.3",
 }
 # The switches that shape the in-memory world; a change rebuilds it.
 WORLD_KEYS = ("INTEGRATION", "HAOS_ENTRY", "DRIVES", "VDISK", "POOL", "PASSWORD")
@@ -693,6 +698,17 @@ class World:
         self.saves: list = []  # every password a Save sent
         self.run = 1  # the App's run; a Save's restart starts the next
         self.down_until = 0.0  # while the App restarts, its routes answer 502
+        # A Save's restart: the old run answers (old password) until
+        # switch_at, then the App is down until down_until, then the next run
+        # answers with the saved password.
+        self.pending: str | None = None
+        self.switch_at = 0.0
+
+    def settle(self) -> None:
+        if self.pending is not None and time.time() >= self.switch_at:
+            self.password = self.pending
+            self.pending = None
+            self.run += 1
 
 
 WORLDS: dict[tuple, World] = {}
@@ -960,9 +976,14 @@ class Handler(BaseHTTPRequestHandler):
             world_for(flags, fresh=True)
             return self._send(200, {"reset": True})
         world = world_for(flags)
+        world.settle()
+        if head == "dev" and parts[1:] == ["restart"] and method == "POST":
+            # The App restarted on its own (an update, the owner): a new run.
+            world.run += 1
+            return self._send(200, {"run": world.run})
         if head == "dev" and parts[1:] == ["password"] and method == "GET":
             return self._send(200, {"password": world.password, "saves": world.saves, "run": world.run})
-        if time.time() < world.down_until:
+        if world.switch_at <= time.time() < world.down_until:
             return self._send(502, body=b"502: Bad Gateway", ctype="text/plain")
         if head == "api":
             return self._agent_api(parts[1:], flags)
@@ -986,9 +1007,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"set": bool(value), "password": value, "saved": False,
                                         "unchanged": True})
             world.saves.append(value)
-            world.password = value
-            world.run += 1
-            world.down_until = time.time() + float(flags["RESTART"] or 0)
+            world.pending = value
+            world.switch_at = time.time() + float(flags["RESTART_DELAY"] or 0)
+            world.down_until = world.switch_at + float(flags["RESTART"] or 0)
             return self._send(200, {"set": bool(value), "saved": True, "restarting": True})
         if parts == ["app", "notice", "dismiss"] and method == "POST":
             body = self._body() or {}

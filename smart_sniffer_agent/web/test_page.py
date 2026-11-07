@@ -1022,7 +1022,12 @@ def test_a_phone_gets_no_underline_and_a_tap_opens_the_number(open_page):
 
 def _assert_pop_placed(p, pop, trigger, width, label=""):
     """The popover's right edge sits on the value's right edge, unless that
-    would put it past either side of the window (8 px kept free)."""
+    would put it past either side of the window (8 px kept free). Placed
+    a frame after it opens or grows, so the check waits for it to settle."""
+    def inside():
+        b = pop.evaluate("e => e.getBoundingClientRect().toJSON()")
+        return b["left"] >= 8 - 0.5 and b["right"] <= width - 8 + 0.5
+    p.wait(inside, timeout=2)
     box = pop.evaluate("e => e.getBoundingClientRect().toJSON()")
     right = trigger.evaluate("e => e.getBoundingClientRect().right")
     assert box["left"] >= 8 - 0.5 and box["right"] <= width - 8 + 0.5, (label, box)
@@ -1437,21 +1442,54 @@ def _open_editor(box):
     return box.locator(".pass-input")
 
 
-def _assert_targets(box, width: int):
-    """At 390 px every control in the block is a 44 px target."""
+def _hit_area_ok(p: Page, el) -> bool:
+    """The element answers a tap anywhere in a 44 by 44 px square around its
+    centre (its own box or an invisible hit area round it)."""
+    el.evaluate("e => e.scrollIntoView({block: 'center'})")
+    p.page.wait_for_timeout(50)
+    r = el.bounding_box()
+    cx, cy = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+    return el.evaluate("""(e, pts) => pts.every(([x, y]) => {
+        const hit = document.elementFromPoint(x, y); return hit === e || e.contains(hit); })""",
+                       [[cx - 21, cy - 21], [cx + 21, cy - 21], [cx - 21, cy + 21], [cx + 21, cy + 21], [cx, cy]])
+
+
+def _assert_targets(p: Page, box, width: int):
+    """At 390 px every control in the block is a 44 px target: the editor's
+    by their size, Change by its hit area (it stays small to look at)."""
     if width != 390:
         return
-    for el in box.locator("button:visible, input:visible").all():
+    for el in box.locator(".pass-editor button:visible, .pass-editor input:visible").all():
         r = el.bounding_box()
         assert r["height"] >= 44 - 0.5, (el.evaluate("e => e.outerHTML.slice(0, 80)"), r)
         assert r["width"] >= 44 - 0.5, (el.evaluate("e => e.outerHTML.slice(0, 80)"), r)
+    if box.locator(".pass-open").count():
+        assert _hit_area_ok(p, box.locator(".pass-open"))
+
+
+def _assert_change_in_the_row(p: Page, box, label: str, width: int):
+    """Change (or Set a password) at the right end of the Password row:
+    small, grey, the height of the row's text, never the white primary."""
+    row, btn, key = (box.locator(sel) for sel in (".pass-row", ".pass-open", ".pass-row .cp-k"))
+    assert btn.inner_text() == label
+    rb, bb, kb, eb = row.bounding_box(), btn.bounding_box(), key.bounding_box(), box.bounding_box()
+    assert abs((bb["y"] + bb["height"] / 2) - (kb["y"] + kb["height"] / 2)) < 2, (bb, kb)
+    assert abs((eb["x"] + eb["width"]) - (bb["x"] + bb["width"])) < 1, (eb, bb)
+    assert bb["height"] <= kb["height"] + 4, (bb, kb)
+    assert rb["height"] <= kb["height"] + 4, (rb, kb)
+    bg = _style(btn, "backgroundColor")
+    assert bg != "rgb(241, 241, 241)" and _style(btn, "color") == "rgb(241, 241, 241)", bg
+    assert float(_style(btn, "fontSize")[:-2]) <= float(_style(key, "fontSize")[:-2]) + 0.5
+    assert _style(btn, "borderTopStyle") == "solid"
 
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
 @pytest.mark.parametrize("width", [1280, 390])
 def test_password_set_is_a_row_like_host_and_port(open_page, which, width):
-    """Set: Password, the dots, Show and Copy, in the Host and Port rows'
-    type; one Change button under it; no warning, no input."""
+    """Set: Password and fixed dots in the Host and Port rows' type, Change at
+    the row's right end; no Show or Copy buttons, no warning, no input. The
+    dots work like every other value: a click opens the popover with the
+    whole password and Copy."""
     p, c, box = _pass_on(open_page, which, width=width)
     p.ctx.grant_permissions(["clipboard-read", "clipboard-write"])
     order = c.locator(".conn > *").evaluate_all("els => els.map(e => e.className)")
@@ -1468,33 +1506,55 @@ def test_password_set_is_a_row_like_host_and_port(open_page, which, width):
     assert "sneaky" not in c.inner_text()
     assert box.locator(".pass-warn").count() == 0
     assert box.locator(".pass-input, .pass-editor").count() == 0
-    assert box.locator(".pass-open").inner_text() == "Change"
-    # Show and Hide.
-    reveal = box.locator(".pass-reveal")
-    reveal.click()
-    assert value.inner_text() == "sneaky-4821-trenchcoat-falcon"
-    assert reveal.inner_text() == "Hide" and reveal.get_attribute("aria-pressed") == "true"
-    reveal.click()
-    assert value.inner_text() == DOTS12
-    # Copy takes the real password, never the dots.
-    box.locator(".pass-copy").click()
-    assert p.wait(lambda: box.locator(".pass-copy").inner_text() == "Copied")
-    assert p.page.evaluate("navigator.clipboard.readText()") == "sneaky-4821-trenchcoat-falcon"
-    assert p.wait(lambda: box.locator(".pass-copy").inner_text() == "Copy", timeout=4)
-    # The value still opens the shared popover, as Host and Port do.
-    value.click()
+    # One button only: Change. No Show, no Copy.
+    assert box.locator("button").all_inner_texts() == ["Change"]
+    assert box.locator(".pass-reveal, .pass-copy").count() == 0
+    _assert_change_in_the_row(p, box, "Change", width)
+    # The popover: the whole password and Copy, which copies it.
     pop = p.page.locator(".numpop")
+    value.click()
     pop.wait_for()
-    assert pop.locator(".cp-v").text_content() == DOTS12
+    assert pop.locator(".cp-v").text_content() == "sneaky-4821-trenchcoat-falcon"
+    assert value.inner_text() == DOTS12  # the row stays masked
+    pop.locator("button.copy").click()
+    assert p.wait(lambda: pop.locator(".copied").is_visible())
+    assert p.page.evaluate("navigator.clipboard.readText()") == "sneaky-4821-trenchcoat-falcon"
     value.click()
     assert p.wait(lambda: pop.count() == 0)
-    _assert_targets(box, width)
+    _assert_targets(p, box, width)
     assert_colours(p)
     assert_no_dashes(p)
     assert_no_scroll(p)
     assert_inside_cards(p)
     if width < 760:
         assert_no_overflow(p)
+
+
+@pytest.mark.parametrize("which", list(PW_CARDS))
+def test_the_password_value_hovers_like_the_other_values_and_never_reveals(open_page, which):
+    """Hover: the pointer and the dotted underline, as on Host and the serial;
+    the dots stay dots. Keyboard: focusable, Enter and Space open it."""
+    p, c, box = _pass_on(open_page, which)
+    value = box.locator(".pass-val")
+    host = c.locator(".conn > .cp", has_text="Host").locator(".cp-v")
+    rest = [_style(value, "textDecorationLine"), _style(value, "cursor")]
+    host.hover()
+    want = [_style(host, "textDecorationLine"), _style(host, "textDecorationStyle"), _style(host, "cursor")]
+    value.hover()
+    got = [_style(value, "textDecorationLine"), _style(value, "textDecorationStyle"), _style(value, "cursor")]
+    assert got == want and want[0] == "underline" and want[2] == "pointer", (got, want)
+    assert rest[0] == "none"
+    assert value.inner_text() == DOTS12
+    assert "sneaky" not in c.inner_text()
+    p.page.mouse.move(0, 0)
+    pop = p.page.locator(".numpop")
+    for key in ("Enter", " "):
+        value.focus()
+        p.page.keyboard.press(key)
+        pop.wait_for()
+        assert pop.locator(".cp-v").text_content() == "sneaky-4821-trenchcoat-falcon"
+        p.page.keyboard.press("Escape")
+        assert p.wait(lambda: pop.count() == 0)
 
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
@@ -1507,19 +1567,20 @@ def test_password_not_set_says_so_in_the_row_and_warns_under_it(open_page, which
     assert none.inner_text() == "Not set"
     assert _style(none, "color") == MAYBE
     assert box.locator(".pass-reveal, .pass-copy, .pass-val").count() == 0
+    assert box.locator("button").all_inner_texts() == ["Set a password"]
+    _assert_change_in_the_row(p, box, "Set a password", width)
     warn = box.locator(".pass-warn")
     assert warn.inner_text() == "Anyone on your network can read this box's drive data."
     assert _style(warn, "color") == DIM
-    row, w, btn = (box.locator(sel).bounding_box() for sel in (".pass-row", ".pass-warn", ".pass-open"))
-    assert row["y"] + row["height"] <= w["y"] + 1 <= btn["y"] + 1, (row, w, btn)
+    row, w = (box.locator(sel).bounding_box() for sel in (".pass-row", ".pass-warn"))
+    assert row["y"] + row["height"] <= w["y"] + 1, (row, w)
     # Directly under the row: nothing between them, and one line.
     kids = box.evaluate("e => [...e.children].filter(k => k.tagName !== 'TEMPLATE').map(k => k.className)")
-    assert kids[:3] == ["cp pass-row", "conn-note pass-warn", "pass-acts"], kids
+    assert kids == ["cp pass-row", "conn-note pass-warn"], kids
     if width == 1280:
         assert w["height"] < 2 * float(_style(warn, "fontSize")[:-2]) * 1.45, w
-    assert box.locator(".pass-open").inner_text() == "Set a password"
     assert box.locator(".pass-input").count() == 0
-    _assert_targets(box, width)
+    _assert_targets(p, box, width)
     assert_colours(p)
     assert_no_dashes(p)
     assert_no_scroll(p)
@@ -1565,7 +1626,7 @@ def test_the_editor_opens_with_the_focus_in_it_and_generate_beside_the_input(ope
     assert eb["x"] + eb["width"] - (sb["x"] + sb["width"]) < 12, (eb, sb)
     assert sb["y"] > ib["y"] + ib["height"]
     assert save.is_disabled()
-    _assert_targets(box, width)
+    _assert_targets(p, box, width)
     assert_colours(p)
     assert_no_scroll(p)
     assert_inside_cards(p)
@@ -1580,14 +1641,14 @@ def test_esc_and_cancel_close_the_editor_and_put_the_focus_back(open_page, which
     inp.fill("half-typed")
     p.page.keyboard.press("Escape")
     assert p.wait(lambda: box.locator(".pass-editor").count() == 0)
-    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-mini pass-open"))
     # Opened again: empty, as if nothing had been typed.
     inp = _open_editor(box)
     assert inp.input_value() == ""
     inp.fill("typed-again")
     box.locator(".pass-cancel").click()
     assert p.wait(lambda: box.locator(".pass-editor").count() == 0)
-    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-mini pass-open"))
     assert box.locator(".pass-val").inner_text() == DOTS12
     # Esc on a button inside the editor cancels too.
     _open_editor(box)
@@ -1619,7 +1680,7 @@ def test_keyboard_only_set_a_password(open_page, which):
     assert p.wait(lambda: _dev_password(p)["saves"] == [new])
     # Back after the restart: Change, with the focus on it.
     assert p.wait(lambda: by_id(p, PW_CARDS[which][0]).locator(".pass-open").inner_text() == "Change", timeout=10)
-    assert p.wait(lambda: _focused_class(p).startswith("btn btn-sm pass-open"))
+    assert p.wait(lambda: _focused_class(p).startswith("btn btn-mini pass-open"))
 
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
@@ -1665,8 +1726,19 @@ def test_save_is_enabled_only_for_a_new_value(open_page, which):
 
 
 @pytest.mark.parametrize("which", list(PW_CARDS))
-def test_save_restarts_and_the_page_comes_back_by_itself(open_page, which):
-    p, c, box = _pass_on(open_page, which, "RESTART=2")
+@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("restarted_before", [False, True])
+def test_after_save_the_row_has_the_new_password_without_a_reload(open_page, which, width, restarted_before):
+    """The App restarts after a Save; the old run answers for a moment first
+    (with the old password), then nothing, then the new run. The page waits
+    for the new run's answer and its popover then holds the new password,
+    with no reload. Also when the App had restarted on its own since the
+    page was opened (the page's idea of the current run was out of date)."""
+    p, c, box = _pass_on(open_page, which, "RESTART=2&RESTART_DELAY=1", width)
+    p.ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+    if restarted_before:
+        urllib.request.urlopen(urllib.request.Request(f"{p.base}/dev/restart?{p.flags}", method="POST"), timeout=5)
+    loads = p.page.evaluate("performance.getEntriesByType('navigation').length")
     inp = _open_editor(box)
     box.locator(".pass-gen").click()
     assert p.wait(lambda: inp.input_value() != "")
@@ -1678,12 +1750,22 @@ def test_save_restarts_and_the_page_comes_back_by_itself(open_page, which):
     assert p.wait(lambda: note.is_visible())
     assert "restarts" in note.inner_text() and "comes back by itself" in note.inner_text()
     assert _dev_password(p)["saves"] == [new]
-    # The App comes back on its own; the page reads the new password.
     assert p.wait(lambda: not note.is_visible(), timeout=15)
-    c, box = _pass(p, PW_CARDS[which][0])
     assert p.wait(lambda: p.page.locator(".toast").inner_text() == "The agent now has the new password.")
-    box.locator(".pass-reveal").click()
-    assert box.locator(".pass-val").inner_text() == new
+    box = by_id(p, PW_CARDS[which][0]).locator(".pass-edit")
+    value = box.locator(".pass-val")
+    assert value.inner_text() == DOTS12
+    value.click()
+    pop = p.page.locator(".numpop")
+    pop.wait_for()
+    assert pop.locator(".cp-v").text_content() == new
+    pop.locator("button.copy").click()
+    assert p.wait(lambda: p.page.evaluate("navigator.clipboard.readText()") == new)
+    assert p.page.evaluate("Alpine.$data(document.body).pw.value") == new
+    # No reload happened, and no request was answered from a cache.
+    assert p.page.evaluate("performance.getEntriesByType('navigation').length") == loads
+    assert p.page.evaluate("""() => performance.getEntriesByType('resource')
+        .filter((e) => /app\\/(password|info)/.test(e.name)).every((e) => e.transferSize > 0)""")
     assert box.locator(".pass-editor").count() == 0
     assert not box.locator(".pass-open").is_disabled()
 
@@ -1844,7 +1926,6 @@ def test_the_popover_keeps_a_value_on_one_line_and_inside_the_window(open_page, 
     _open(vd)
     serial = vd.locator("dl.kv.ident > div", has_text="Serial").locator(".bign.txt")
     host = vd.locator(".conn > .cp", has_text="Host").locator(".bign.txt")
-    vd.locator(".pass-reveal").click()
     password = vd.locator(".pass-val")
     for label, trigger, value in (("serial", serial, SERIAL20), ("host", host, "local-smart-sniffer-agent"),
                                   ("password", password, LONG_PASSWORD)):
@@ -1880,7 +1961,6 @@ def test_a_value_wider_than_the_window_wraps_at_the_widest_that_fits(open_page):
     p.ctx.grant_permissions(["clipboard-read", "clipboard-write"])
     c = by_id(p, NVME)
     _open(c)
-    c.locator(".pass-reveal").click()
     trigger = c.locator(".pass-val")
     trigger.click()
     pop = p.page.locator(".numpop")

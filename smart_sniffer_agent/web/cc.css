@@ -648,18 +648,25 @@ table.attrs .thr-in.pending { color: var(--paper); font-weight: 700; }
 .numpop .copied { color: var(--dim); }
 
 /* App 1.1: the agent's password under Connect by hand. A row like Host
-   and Port (Show and Copy beside the dots, or Not set in the warning colour
-   with one short line under it), then one button that opens the editor:
-   the input full width with Generate beside it, a line for Show and the
-   hint, then Remove password (when one is set), Cancel and Save on the
-   right. The input is plain text drawn masked, and keeps room on its right
-   for a password manager's icon. */
+   and Port: fixed dots that open the shared popover (whole password and
+   Copy), or Not set in the warning colour with one short line under it;
+   Change (or Set a password) small and quiet at the row's right end. It
+   opens the editor: the input full width with Generate beside it, a line
+   for Show and the hint, then Remove password (when one is set), Cancel and
+   Save on the right. The input is plain text drawn masked, and keeps room
+   on its right for a password manager's icon. */
 .pass-edit { flex-basis: 100%; display: grid; gap: 5px; padding-top: 2px; min-width: 0; }
-.pass-row { flex-wrap: wrap; gap: 5px 10px; }
+.pass-row { display: flex; flex-wrap: nowrap; gap: 5px; min-width: 0; }
+.pass-row .pass-val, .pass-row .pass-none { min-width: 0; }
 .pass-none { color: var(--maybe); font-size: 0.72rem; -webkit-user-select: none; user-select: none; }
-.pass-reveal, .pass-copy, .pass-peek { font-size: 0.72rem; color: var(--grey); white-space: nowrap; }
+/* Change: a small grey button, the height of the row's text. */
+.btn-mini { position: relative; padding: 0 8px; font: 500 0.7rem/1.45 var(--sans); color: var(--paper);
+  background: #161616; border-color: var(--rule-2); border-radius: 3px; }
+.btn-mini:hover { background: #222; border-color: var(--grey); }
+.btn-mini:disabled { background: transparent; }
+.pass-open { margin-left: auto; flex: none; }
+.pass-peek { font-size: 0.72rem; color: var(--grey); white-space: nowrap; }
 .pass-warn { margin-top: -3px; color: var(--dim); }
-.pass-acts { display: flex; gap: 8px; padding-top: 1px; }
 .pass-editor { display: grid; gap: 6px; padding: 8px; margin-top: 1px; min-width: 0;
   border: 1px solid var(--rule); border-radius: 4px; background: var(--panel-2); }
 .pass-field { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
@@ -675,11 +682,14 @@ table.attrs .thr-in.pending { color: var(--paper); font-weight: 700; }
 .pass-clear { margin-right: auto; }
 .pass-clear.armed, .pass-clear.armed:hover { color: var(--att); border-color: var(--att); }
 .pass-err { color: var(--paper); }
-/* At phone width every control is a 44 px target. */
+/* At phone width every control is a 44 px target. Change keeps its small
+   look: an invisible hit area around it makes the target. */
 @media (max-width: 760px) {
-  .pass-edit .btn { min-height: 44px; padding-left: 14px; padding-right: 14px; }
-  .pass-edit .link-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .pass-editor .btn { min-height: 44px; padding-left: 14px; padding-right: 14px; }
+  .pass-editor .link-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .pass-input { min-height: 44px; font-size: 16px; }
+  .btn-mini::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100% + 12px, 44px);
+    height: 44px; transform: translate(-50%, -50%); }
 }
 /* App 1.0: which thresholds judged a drive, in its footer on the right,
    muted like Last seen */

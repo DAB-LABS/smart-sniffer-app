@@ -152,9 +152,10 @@
                     </template>
                     <template x-if="connect(c).password"><p class="conn-note">This agent wants its password (the token: line in its config)</p></template>
                     <!-- The agent's password (the App's token option), a row
-                         like Host and Port: dots with Show and Copy, or Not
-                         set with one short warning under it. One button
-                         opens the editor; the card is clean otherwise. The
+                         like Host and Port: fixed dots that open the popover
+                         with the whole password and Copy, or Not set with one
+                         short warning under it. Change (or Set a password)
+                         at the row's right end opens the editor. The
                          editor is a plain text input drawn masked, so
                          password managers leave it alone; Generate sits
                          beside it, not inside, where their icons go. Esc
@@ -162,9 +163,8 @@
                          to the button. -->
                     <template x-if="pw.loaded">
                       <div class="pass-edit">
-                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template><template x-if="pw.set"><button class="link-btn pass-copy" type="button" @click="pwCopy($event)" x-text="pwCopyText"></button></template></span>
+                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" aria-label="Password, hidden. Opens it with Copy" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="!pw.editing"><button class="btn btn-mini pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></template></span>
                         <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
-                        <template x-if="!pw.editing"><span class="pass-acts"><button class="btn btn-sm pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></span></template>
                         <template x-if="pw.editing">
                           <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
                             <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
@@ -243,9 +243,10 @@
                     </template>
                     <template x-if="connect(c).password"><p class="conn-note">This agent wants its password (the token: line in its config)</p></template>
                     <!-- The agent's password (the App's token option), a row
-                         like Host and Port: dots with Show and Copy, or Not
-                         set with one short warning under it. One button
-                         opens the editor; the card is clean otherwise. The
+                         like Host and Port: fixed dots that open the popover
+                         with the whole password and Copy, or Not set with one
+                         short warning under it. Change (or Set a password)
+                         at the row's right end opens the editor. The
                          editor is a plain text input drawn masked, so
                          password managers leave it alone; Generate sits
                          beside it, not inside, where their icons go. Esc
@@ -253,9 +254,8 @@
                          to the button. -->
                     <template x-if="pw.loaded">
                       <div class="pass-edit">
-                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" :aria-label="pw.shown ? 'Password ' + pw.value : 'Password, hidden'" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="pw.set"><button class="link-btn pass-reveal" type="button" :aria-pressed="pw.shown ? 'true' : 'false'" @click="pwToggle()" x-text="pw.shown ? 'Hide' : 'Show'"></button></template><template x-if="pw.set"><button class="link-btn pass-copy" type="button" @click="pwCopy($event)" x-text="pwCopyText"></button></template></span>
+                        <span class="cp pass-row"><span class="cp-k">Password</span><template x-if="pw.set"><span class="cp-v mono bign txt pass-val" role="button" tabindex="0" aria-label="Password, hidden. Opens it with Copy" x-text="pwText" @click="pwPop($event)" @keydown.enter.prevent="pwPop($event)" @keydown.space.prevent="pwPop($event)"></span></template><template x-if="!pw.set"><span class="cp-v pass-none">Not set</span></template><template x-if="!pw.editing"><button class="btn btn-mini pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></template></span>
                         <template x-if="!pw.set"><p class="conn-note pass-warn">Anyone on your network can read this box's drive data.</p></template>
-                        <template x-if="!pw.editing"><span class="pass-acts"><button class="btn btn-sm pass-open" type="button" :disabled="pw.restarting" @click="pwOpen($event)" x-text="pw.set ? 'Change' : 'Set a password'"></button></span></template>
                         <template x-if="pw.editing">
                           <div class="pass-editor" role="group" :aria-label="pw.set ? 'Change the password' : 'Set a password'" @keydown.escape.prevent="pwCancel()">
                             <span class="pass-field"><input class="pass-input mono" :class="{ masked: !pw.draftShown }" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" aria-label="New password" placeholder="New password" x-model="pw.draft" :disabled="pw.busy || pw.restarting" @input="pw.confirmClear = false" @keydown.enter.prevent="pwSave()"><button class="btn btn-sm pass-gen" type="button" title="Make up a strong password" :disabled="pw.busy || pw.restarting" @click="pwGenerate()">Generate</button></span>
