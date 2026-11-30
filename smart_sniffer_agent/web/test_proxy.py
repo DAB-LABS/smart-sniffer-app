@@ -2594,6 +2594,52 @@ def test_parse_integration_thresholds_unit(mod):
     assert not ready({"state": "restart", "version": "1.0.0", "haos_entry": True})
 
 
+# ── The largest threshold (integration 1.1, #76) ─────────────────────────────
+# Home Assistant writes every config entry in one file with an encoder that
+# refuses integers beyond 64 bits: one huge threshold stopped every
+# integration's settings from being saved. The App caps them as the
+# integration does, in its own options, in the integration's answer and in
+# what it hands over.
+
+
+def test_the_largest_threshold_is_the_integrations(mod):
+    assert mod.THRESHOLD_MAX == 10**9
+
+
+@pytest.mark.parametrize(("raw", "kept"), [
+    (5, 5), (0, 0), (10**9, 10**9), (12.0, 12), (10**9 + 1, 10**9), (10**22, 10**9),
+    (1e22, 10**9), (-1, None), (-1e22, None), (float("inf"), None), (float("nan"), None),
+    (True, None), (None, None), ("7", None), ([], None),
+])
+def test_a_threshold_is_lowered_to_the_largest_or_dropped(mod, raw, kept):
+    assert mod.threshold_value(raw) == kept
+
+
+def test_the_apps_own_thresholds_are_capped(mod):
+    options = [{"card": "self|S", "label": "A", "value": 1e22},
+               {"card": "self|S", "label": "B", "value": 10**22},
+               {"card": "self|S", "label": "C", "value": 4},
+               {"card": "self|S", "label": "D", "value": float("inf")},
+               {"card": "self|S", "label": "E", "value": float("nan")},
+               {"card": "self|S", "label": "F", "value": -2}]
+    assert mod._normalize_thresholds(options) == {"self|S": {"A": 10**9, "B": 10**9, "C": 4}}
+
+
+def test_the_integrations_answer_is_capped(mod):
+    parse = mod.parse_integration_thresholds
+    assert parse({"entry_id": "e", "thresholds": {"self|S": {"X": 1e22, "Y": float("inf")}},
+                  "drives": {"d": {"X": 10**22}}}) == {"self|S": {"X": 10**9}, "d": {"X": 10**9}}
+    assert parse([{"card": "self|S", "label": "X", "value": 1e22}]) == {"self|S": {"X": 10**9}}
+
+
+def test_a_huge_threshold_is_handed_over_capped(mod):
+    options = copy.deepcopy(HANDOVER_OPTIONS)
+    options["thresholds"] = [{"card": "self|SER-A", "label": "Temperature", "value": 1e22}]
+    by_id = {i["item_id"]: i for i in mod.build_handover(options, {})}
+    assert by_id["self"]["cards"]["SER-A"]["thresholds"] == {"Temperature": 10**9}
+    json.dumps(by_id, allow_nan=False)
+
+
 # ── Thresholds at the App's start: retried, never "app" for a moment ────────
 
 @needs_rules

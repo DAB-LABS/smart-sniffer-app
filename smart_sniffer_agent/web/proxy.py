@@ -1451,9 +1451,9 @@ def parse_integration_thresholds(result: Any) -> dict[str, dict[str, int]] | Non
     for key, values in result.items():
         if not isinstance(key, str) or not key or not isinstance(values, dict):
             continue
-        clean = {label: int(value) for label, value in values.items()
-                 if isinstance(label, str) and label and not isinstance(value, bool)
-                 and isinstance(value, (int, float)) and value >= 0}
+        clean = {label: number for label, value in values.items()
+                 if isinstance(label, str) and label
+                 and (number := threshold_value(value)) is not None}
         if clean:
             out[key] = clean
     return out
@@ -1806,10 +1806,31 @@ def _str_list(raw: Any) -> list[str]:
     return out
 
 
+# The largest threshold, as the integration's (panel_view.THRESHOLD_MAX,
+# integration 1.1, #76). Home Assistant writes every config entry in one file
+# with an encoder that refuses integers beyond 64 bits, so a huge value sent
+# on to the integration could stop every integration's settings being saved.
+THRESHOLD_MAX = 10**9
+
+
+def threshold_value(value: Any) -> int | None:
+    """A threshold as an int from 0 to THRESHOLD_MAX, or None to drop it:
+    above the limit it is lowered to the limit (what a huge value meant);
+    below 0, not finite or not a number, it goes."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = int(value)
+    except (ValueError, OverflowError):  # NaN, infinity
+        return None
+    return min(number, THRESHOLD_MAX) if number >= 0 else None
+
+
 def _normalize_thresholds(raw: Any) -> dict[str, dict[str, int]]:
     """The app's own thresholds from the options: a list of {card, label,
     value} (the Supervisor's schema has no free-form maps) as
-    {card id: {label: int}}. Anything malformed is dropped."""
+    {card id: {label: int}}, each value from 0 to THRESHOLD_MAX. Anything
+    malformed is dropped."""
     out: dict[str, dict[str, int]] = {}
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
@@ -1817,9 +1838,10 @@ def _normalize_thresholds(raw: Any) -> dict[str, dict[str, int]]:
         card, label, value = item.get("card"), item.get("label"), item.get("value")
         if not (isinstance(card, str) and card and isinstance(label, str) and label):
             continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        number = threshold_value(value)
+        if number is None:
             continue
-        out.setdefault(card, {})[label] = int(value)
+        out.setdefault(card, {})[label] = number
     return out
 
 
