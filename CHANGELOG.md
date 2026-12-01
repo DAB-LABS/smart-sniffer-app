@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.0] -- draft
+
+A clearer Password section on the App's page, and with integration 1.1 the entry you made for this box before App 1.0 follows the App's password. Update the integration to 1.1 first, then this App.
+
+### Changed
+- **Password is a row like Host and Port.** Click the dots for the whole password and Copy. When none is set, Not set shows in the warning colour with one short line under it.
+- **One button opens the password editor:** Set a password, or Change. The new password shows in clear, with Generate beside it (not inside, where password managers put their icons). Remove password keeps its confirm step. Works with the keyboard and at phone width.
+- **Saving says up front that it restarts the App.** A banner shows while the App restarts and says when it is back with the new password.
+- **The entry you made for this box before App 1.0 becomes the App's own** when the App starts (integration 1.1), so a password set here reaches it with no reauth prompt. It keeps its options, thresholds and history.
+- Ships agent v1.0.0 (unchanged).
+
+### Fixed
+- **After saving a new password the page could keep showing the old one** until it was reloaded.
+- **A very large threshold in the App's own settings** is read as 1,000,000,000, the integration's limit, and handed over that way (smart-sniffer#76).
+
+### Upgrade notes
+- Update the integration to 1.1 first. With integration 1.0 the App keeps working; the entry is not taken over.
+
 ## [1.0.0] -- 2026-11-06
 
 SMART Sniffer 1.0. This box's agent now has a password: new installs get one, and you can see, generate or change it on the App's page. The SMART Sniffer integration on this Home Assistant follows it by itself. Update the integration to 1.0 first, then this App.
