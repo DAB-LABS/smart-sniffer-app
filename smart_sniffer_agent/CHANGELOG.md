@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 -- draft
+## 1.1.0 -- 2026-11-30
 
 A clearer Password section on the App's page, and with integration 1.1 the entry you made for this box before App 1.0 follows the App's password. Update the integration to 1.1 first, then this App.
 
