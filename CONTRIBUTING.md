@@ -21,20 +21,22 @@ Everything else, other machines, replicas, entities and the Control Center, live
 
 ### The page, without Home Assistant
 
-`web/devserver.py` serves the page and fakes every route it calls, so you can work on it without the App, the agent or Home Assistant. It needs Python 3.9 or later and the real Alpine and Tailwind files (the repo keeps placeholders):
+`web/devserver.py` serves the page and fakes every route it calls, so you can work on it without the App, the agent or Home Assistant. It needs Python 3.9 or later and the real Alpine and Tailwind files (the repo keeps placeholders). Put them in a folder outside the repository and point `VENDOR_DIR` at it:
 
 ```bash
-./setup-dev.sh                       # downloads alpine.min.js and tailwind.min.js into web/
+mkdir -p ~/ss-vendor
+curl -fSL -o ~/ss-vendor/alpine.min.js https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js
+curl -fSL -o ~/ss-vendor/tailwind.min.js https://cdn.tailwindcss.com/3.4.17
 cd smart_sniffer_agent/web
-python3 devserver.py                 # http://127.0.0.1:8099/
+VENDOR_DIR=~/ss-vendor python3 devserver.py   # http://127.0.0.1:8099/
 ```
 
-Switches in the environment or the page's query string pick what it shows, for example `?DRIVES=mixed&POOL=degraded` or `?INTEGRATION=missing`. The top of `devserver.py` lists them all. Point `SS_RULES_DIR` at an integration checkout's `custom_components` folder for the real verdicts. Do not commit the downloaded vendor files.
+Switches in the environment or the page's query string pick what it shows, for example `?DRIVES=mixed&POOL=degraded` or `?INTEGRATION=missing`. The top of `devserver.py` lists them all. Point `SS_RULES_DIR` at an integration checkout's `custom_components` folder for the real verdicts.
 
 ### The App, on a Home Assistant box
 
 1. Install the **Samba share** App and mount the `addons` share on your machine.
-2. Run `./setup-dev.sh`, then copy the `smart_sniffer_agent/` folder into the `addons` share.
+2. Run `./setup-dev.sh /tmp/smart_sniffer_dev`, then copy that folder into the `addons` share. The script makes a copy outside the repository with the JavaScript files and without the `image:` line, so Home Assistant builds your code instead of pulling the published image. Never copy `smart_sniffer_agent/` itself: its `image:` line makes Home Assistant install the release.
 3. In Home Assistant, go to **Settings > Apps > App Store**, open the three-dot menu and choose **Check for updates**.
 4. Install the local App and check its log.
 
@@ -49,9 +51,9 @@ python3 -m pytest test_mounts.py test_dockerfile.py
 python3 -m pytest web
 ```
 
-The `web/` tests drive the page in Chromium through Playwright and need the real vendor files: run `./setup-dev.sh` first, or set `VENDOR_DIR` to a folder that holds them. Run them one at a time (no `-n`); some share state.
+The `web/` tests drive the page in Chromium through Playwright and need the real vendor files: set `VENDOR_DIR` to a folder that holds them. Run them one at a time (no `-n`); some share state.
 
-`test_dockerfile.py` fails if the agent is not downloaded from the `SS_TAG` release.
+`test_dockerfile.py` fails if the agent is not downloaded from the `SS_TAG` release, or if `config.yaml`'s `image:` line is not the published one. `test_setup_dev.py` checks that a `setup-dev.sh` copy has no `image:` line. CI runs `pytest smart_sniffer_agent` on every pull request and tag.
 
 ## What can you work on?
 

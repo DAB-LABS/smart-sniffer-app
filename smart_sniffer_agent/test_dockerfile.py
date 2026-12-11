@@ -56,3 +56,31 @@ def test_rules_come_from_the_same_tag():
     assert re.search(
         r"^ARG SS_TARBALL=https://github\.com/DAB-LABS/smart-sniffer/archive/"
         r"\$\{SS_TAG\}\.tar\.gz$", _text(), re.MULTILINE)
+
+
+# ── App 1.2.0: the published image (#15) ─────────────────────────────────────
+
+CONFIG = Path(__file__).parent / "config.yaml"
+BUILD = Path(__file__).parents[1] / ".github" / "workflows" / "build.yaml"
+
+
+def test_ss_tag_is_a_release_not_a_pre_release():
+    (tag,) = re.findall(r"^ARG SS_TAG=(\S+)$", _text(), re.MULTILINE)
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", tag), tag
+
+
+def test_the_image_line_is_exactly_the_published_one():
+    lines = [line for line in CONFIG.read_text(encoding="utf-8").splitlines()
+             if line.startswith("image:")]
+    assert lines == ['image: "ghcr.io/dab-labs/{arch}-smart-sniffer-agent"']
+
+
+def test_the_image_matches_what_build_yaml_pushes():
+    """config.yaml's image with {arch} filled is the name build.yaml tags."""
+    (image,) = re.findall(r'^image: "([^"]+)"$', CONFIG.read_text(encoding="utf-8"), re.MULTILINE)
+    build = BUILD.read_text(encoding="utf-8")
+    pushed = set(re.findall(
+        r"\$\{\{ env\.REGISTRY \}\}/(.+?):\$\{\{ steps\.version\.outputs\.version \}\}", build))
+    assert pushed == {"dab-labs/${{ matrix.arch }}-smart-sniffer-agent"}
+    assert image == "ghcr.io/" + next(iter(pushed)).replace("${{ matrix.arch }}", "{arch}")
+    assert "REGISTRY: ghcr.io" in build

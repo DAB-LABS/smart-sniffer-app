@@ -33,6 +33,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Extract version from config.yaml
+        id: version
+        run: |
+          VERSION=$(grep '^version:' ${{ env.SLUG }}/config.yaml | sed 's/version: *"\(.*\)"/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version: $VERSION"
+
+      # App 1.2.0: Home Assistant pulls the published image by the version in
+      # config.yaml, so a tag must name exactly that version. Checked first,
+      # before anything is built or pushed.
+      - name: Check the tag names the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          want="refs/tags/v${{ steps.version.outputs.version }}"
+          if [ "${{ github.ref }}" != "$want" ]; then
+            echo "Tag ${{ github.ref }} does not match config.yaml version ${{ steps.version.outputs.version }} (want $want)"
+            exit 1
+          fi
+
       - name: Set up QEMU (for cross-platform builds)
         uses: docker/setup-qemu-action@v3
 
@@ -47,13 +66,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract version from config.yaml
-        id: version
-        run: |
-          VERSION=$(grep '^version:' ${{ env.SLUG }}/config.yaml | sed 's/version: *"\(.*\)"/\1/')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building version: $VERSION"
-
       - name: Build image
         uses: docker/build-push-action@v6
         with:
@@ -63,8 +75,30 @@ jobs:
           push: false
           build-args: |
             CACHE_BUST=${{ steps.version.outputs.version }}
+          # Supervisor reads the installed version from io.hass.version
+          # (restore, removal, cleanup of a pulled image); without these the
+          # base image's own labels (type base, its own version) show through.
+          labels: |
+            io.hass.version=${{ steps.version.outputs.version }}
+            io.hass.arch=${{ matrix.arch }}
+            io.hass.type=app
+            io.hass.name=SMART Sniffer App
+            io.hass.url=https://github.com/DAB-LABS/smart-sniffer-app
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      # A published version tag is never overwritten: a restore pulls it, so
+      # an old backup must get the image it was made with. A broken image is
+      # fixed with the next patch version.
+      - name: Refuse to overwrite a published version
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          image="${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "$image is already published; release the next version instead"
+            exit 1
+          fi
+          echo "$image is not published yet"
 
       - name: Push image
         if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
@@ -76,6 +110,12 @@ jobs:
           push: true
           build-args: |
             CACHE_BUST=${{ steps.version.outputs.version }}
+          labels: |
+            io.hass.version=${{ steps.version.outputs.version }}
+            io.hass.arch=${{ matrix.arch }}
+            io.hass.type=app
+            io.hass.name=SMART Sniffer App
+            io.hass.url=https://github.com/DAB-LABS/smart-sniffer-app
           tags: |
             ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}
             ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:latest
@@ -106,6 +146,14 @@ jobs:
         run: |
           python3 -m py_compile ${{ env.SLUG }}/web/proxy.py ${{ env.SLUG }}/mounts.py
           echo "proxy.py and mounts.py syntax OK"
+
+      # App 1.2.0: the App's own tests, including the image: line and SS_TAG
+      # checks. The page tests skip without Playwright; the proxy's drive
+      # tests skip without a smart-sniffer checkout (SS_RULES_DIR).
+      - name: Test
+        run: |
+          pip install pytest pyyaml
+          pytest ${{ env.SLUG }} -q
 
       - name: Check Dockerfile
         uses: hadolint/hadolint-action@v3.1.0

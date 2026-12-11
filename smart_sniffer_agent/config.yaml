@@ -110,8 +110,10 @@ schema:
     - host: str
       name: str
 
-# Container image (uncomment for published releases, must be removed for local builds)
-# image: "ghcr.io/dab-labs/{arch}-smart-sniffer-agent"
+# Container image: published releases only (App 1.2.0, #15). Home Assistant
+# pulls it instead of building, so backups carry no image. setup-dev.sh
+# leaves this line out of a local copy, which is then built from source.
+image: "ghcr.io/dab-labs/{arch}-smart-sniffer-agent"
 
 # No stage key: the App is stable, the Supervisor's default (1.0; it was
 # experimental before).
