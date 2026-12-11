@@ -640,6 +640,15 @@ def self_drives(flags) -> list:
                         written_tb=12.4, filler=4, last=6, firmware="82.00A82", capacity=4_000_787_030_016,
                         link=("3.0 Gb/s", "6.0 Gb/s"))
         out = [nvme, bc, red]
+    elif which == "many":
+        # Seven problems on one drive and nine filesystems on another: every
+        # row shows, nothing behind "and N more".
+        bc = ata_drive("sda", "Seagate BarraCuda 2TB ST2000DM008", "ZFL0K7Q2", "/dev/sda",
+                       temp=38, poh=31502, cycles=1204,
+                       counters={5: 24, 197: 3, 198: 2, 187: 4, 188: 150, 196: 6, 10: 3},
+                       written_tb=61.20, filler=13, last=4, firmware="0001", capacity=2_000_398_934_016,
+                       link=("6.0 Gb/s", "6.0 Gb/s"))
+        out = [nvme, bc]
     elif which in ("1", "2"):
         out = [nvme]
         if which == "2":
@@ -663,9 +672,17 @@ def fs(fs_id, mount, device, pct, total_tb, fstype="ext4", status="ok"):
             "use_percent": float(pct) if status == "ok" else 0.0, "status": status}
 
 
+MANY_MOUNTS = [("/", 41), ("/boot", 12), ("/home", 63), ("/var/lib/docker", 82), ("/srv/media", 94),
+               ("/srv/photo-library-2019-to-2026", 91), ("/srv/archive/old-projects", 12),
+               ("/mnt/scratch", 99), ("/mnt/backup", 5)]
+
+
 def self_filesystems(flags) -> list:
     if flags["DRIVES"] == "0":
         return []
+    if flags["DRIVES"] == "many":
+        return [fs(f"fs-m{i}", mount, f"/dev/nvme0n1p{i + 1}", pct, 0.25)
+                for i, (mount, pct) in enumerate(MANY_MOUNTS)]
     return [fs("fs-6a1f03c2", "/", "/dev/nvme0n1p8", 41, 0.98),
             fs("fs-0b77e1d4", "/boot", "/dev/nvme0n1p1", 12, 0.000033, "vfat")]
 

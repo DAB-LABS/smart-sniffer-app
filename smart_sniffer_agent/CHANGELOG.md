@@ -9,6 +9,7 @@ Smaller backups, and the same drive checks as SMART Sniffer 1.4.0.
 ### Changed
 - **Ready-made images** (#15, thanks @juhavt). Home Assistant downloads the App instead of building it, so updates are faster and backups much smaller.
 - **Drive checks from SMART Sniffer 1.4.0.** Crucial SSDs are checked, and a short NVMe temperature warning is a Maybe for 24 hours, as in Home Assistant.
+- **Cards show every filesystem and every problem.** Nothing is hidden behind "and N more".
 - Ships agent v1.4.0 (the same agent as 1.0.0).
 
 ### Upgrade notes

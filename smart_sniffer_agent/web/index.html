@@ -91,22 +91,21 @@
           <div class="c-stats"><dl class="st-row"><template x-for="v in stats(c)" :key="v.k"><div class="st-t"><dt class="st-k" x-text="v.k"></dt><dd class="st-v"><template x-if="!v.x"><span><span x-text="v.n"></span><i x-text="v.u"></i></span></template><template x-if="v.x"><span class="bign" role="button" tabindex="0" :title="v.x" :aria-label="v.k + ' ' + v.n + v.u + ', ' + v.x" @click="showExact($event, v.x)" @keydown.enter.prevent="showExact($event, v.x)" @keydown.space.prevent="showExact($event, v.x)"><span x-text="v.n"></span><i x-text="v.u"></i></span></template></dd></div></template></dl></div>
         </template>
 
-        <!-- Disk space: one bar per filesystem, up to three -->
+        <!-- Disk space: one bar per filesystem, every one -->
         <template x-if="spaces(c).length">
           <div class="space">
-            <template x-for="f in spaceShown(c)" :key="f.id || f.mountpoint">
+            <template x-for="f in spaces(c)" :key="f.id || f.mountpoint">
               <div class="sp-row" :class="spaceStep(f)" :data-pct="pct(f)">
                 <span class="sp-mount" x-text="f.mountpoint" :title="f.mountpoint"></span>
                 <span class="sp-bar" role="img" :aria-label="f.mountpoint + ', ' + (f.status === 'unavailable' ? 'not mounted' : pct(f) + '% used')"><i :style="'width:' + spaceFill(f) + '%'"><b x-text="spaceInside(f)"></b></i></span>
                 <span class="sp-text" x-text="spaceText(f)"></span>
               </div>
             </template>
-            <template x-if="spaceMore(c)"><div class="sp-more" x-text="'and ' + spaceMore(c) + ' more'"></div></template>
           </div>
         </template>
 
         <!-- The health box: one frame in the state colour around the health
-             line and its chevron, the first three problem rows closed, and
+             line and its chevron, every problem row closed, and
              all of Details open. Nothing in it scrolls. It sits at the
              bottom of the card, on the footer rule; spare height goes above. -->
         <template x-if="health(c) && c.kind !== 'down'">
@@ -125,10 +124,9 @@
             <template x-if="c.kind === 'pool' && vanished(c.it)"><p class="c-note">Not served to Home Assistant, which reports this pool as missing.</p></template>
             <template x-if="!isOpen(c) && problems(c).length">
               <div class="pw">
-                <template x-for="p in problems(c).slice(0, 3)" :key="p.key">
+                <template x-for="p in problems(c)" :key="p.key">
                   <div class="pw-row" :class="p.mark"><span class="pw-label"><span class="lb" x-text="p.label"></span><template x-if="p.note"><small x-text="' (' + p.note + ')'"></small></template></span><span class="pw-val" x-text="p.value"></span></div>
                 </template>
-                <template x-if="problems(c).length > 3"><button class="pw-more" type="button" :aria-label="'and ' + (problems(c).length - 3) + ' more. Details'" @click="toggleOpen(c)" x-text="'and ' + (problems(c).length - 3) + ' more'"></button></template>
               </div>
             </template>
             <template x-if="isOpen(c) && c.kind === 'drive'">

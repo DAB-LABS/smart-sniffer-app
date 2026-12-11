@@ -358,13 +358,14 @@ def test_health_box_and_details(open_page):
     att = by_id(p, BARRACUDA)
     box = att.locator(".hbox")
     assert box.count() == 1 and box.locator(".c-health .h-att").count() == 1
-    assert box.locator(".pw-row").count() == 3 and box.locator(".pw-more").inner_text() == "and 1 more"
+    # Every problem shows (v1.2.0): nothing behind "and N more".
+    assert box.locator(".pw-row").count() == 4 and box.locator(".pw-more").count() == 0
     assert box.locator(".pw-row").first.inner_text().replace("\n", " ").startswith("Reallocated sectors (expected 0)")
     maybe = by_id(p, RED)
     assert maybe.locator(".h-maybe").count() == 1
     assert maybe.locator(".pw-row.warn .lb").evaluate("e => getComputedStyle(e).color") == MAYBE
     assert by_id(p, NVME).locator(".hbox .h-ok").evaluate("e => getComputedStyle(e).color") == OK
-    att.locator(".pw-more").click()
+    att.locator("button.chev").click()
     p.page.wait_for_timeout(200)
     det = att.locator(".hbox .details")
     assert det.locator(".kv dt .lb").all_inner_texts() == ["Model", "Serial", "Firmware", "Capacity", "Interface"]
@@ -387,7 +388,7 @@ def test_health_box_and_details(open_page):
     assert nv.locator(".details thead th").all_inner_texts() == ["Name", "Value"]
     # Closed again, the problem rows come back.
     att.locator(".chev").click()
-    assert att.locator(".hbox .pw-row").count() == 3
+    assert att.locator(".hbox .pw-row").count() == 4
 
 
 
@@ -2052,3 +2053,51 @@ def test_a_value_wider_than_the_window_wraps_at_the_widest_that_fits(open_page):
     assert not _one_line(pop.locator(".cp-v"))
     pop.locator("button.copy").click()
     assert p.wait(lambda: p.page.evaluate("navigator.clipboard.readText()") == long_value)
+
+
+
+# ── App 1.2.0: every disk space row and every problem ───────────────────────
+
+MANY_PROBLEMS = ["Reallocated sectors", "Pending sectors", "Offline uncorrectable", "Reported uncorrectable",
+                 "Command timeout", "Reallocated events", "Spin retries"]
+
+
+def _all_inside(card, items):
+    c = card.bounding_box()
+    boxes = items.evaluate_all("(es) => es.map((e) => e.getBoundingClientRect().toJSON())")
+    assert boxes
+    for b in boxes:
+        assert b["width"] > 0 and b["height"] > 0, b
+        assert b["left"] >= c["x"] - 0.5 and b["right"] <= c["x"] + c["width"] + 0.5, (b, c)
+        assert b["top"] >= c["y"] - 0.5 and b["bottom"] <= c["y"] + c["height"] + 0.5, (b, c)
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_every_disk_space_row_and_every_problem_show(open_page, width):
+    p = open_page("DRIVES=many", width)
+    nvme = by_id(p, NVME)
+    rows = nvme.locator(".space .sp-row")
+    assert rows.count() == 9
+    assert nvme.locator(".sp-more").count() == 0 and " more" not in nvme.locator(".space").inner_text()
+    _all_inside(nvme, rows)
+    # A long mount point is cut with an ellipsis inside its own cell (its
+    # title keeps the full path), so no row runs past the card.
+    _all_inside(nvme, nvme.locator(".sp-mount"))
+    assert nvme.locator(".sp-mount").evaluate_all(
+        "(es) => es.every((e) => getComputedStyle(e).textOverflow === 'ellipsis' && e.title)")
+    att = by_id(p, BARRACUDA)
+    probs = att.locator(".hbox .pw-row")
+    assert [t.strip() for t in probs.locator(".lb").all_inner_texts()] == MANY_PROBLEMS
+    assert att.locator(".pw-more").count() == 0 and " more" not in att.locator(".hbox").inner_text()
+    _all_inside(att, probs)
+    for card in (nvme, att):
+        c = card.bounding_box()
+        foot = card.locator(".c-foot")
+        if foot.count():
+            f = foot.bounding_box()
+            assert abs((f["y"] + f["height"]) - (c["y"] + c["height"])) < 16, (f, c)
+    assert p.page.evaluate("document.documentElement.scrollWidth") <= width
+    # Details still opens in place of the rows.
+    att.locator("button.chev").click()
+    att.locator(".hbox .details").wait_for()
+    assert probs.count() == 0
