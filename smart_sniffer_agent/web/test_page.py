@@ -1,10 +1,9 @@
 """Page checks for the SMART Sniffer App page, run against devserver.py in Chromium.
 
-Development only, not part of the image. Needs pytest and Playwright, and the
-real Alpine and Tailwind files (the repo holds placeholders): put them in a
-folder and set VENDOR_DIR.
+Development only, not part of the image. Needs pytest and Playwright. Alpine.js
+and Tailwind CSS are committed in web/ (App 1.2.0), as the image has them.
 
-    VENDOR_DIR=/path/to/vendor pytest web/test_page.py
+    pytest web/test_page.py
     PW_CHROMIUM=/path/to/chrome   use this Chromium instead of Playwright's own
     PAGE_SHOTS=/some/dir          where test_screenshots writes (default
                                   page-shots in the system's temp folder)
@@ -35,20 +34,10 @@ import pytest
 playwright_api = pytest.importorskip("playwright.sync_api")
 
 WEB_DIR = Path(__file__).resolve().parent
-VENDOR = os.environ.get("VENDOR_DIR", "")
 SHOTS = Path(os.environ.get("PAGE_SHOTS") or Path(tempfile.gettempdir()) / "page-shots")
 WIDTHS = [int(w) for w in os.environ.get("SHOT_WIDTHS", "1280,390").split(",") if w.strip()]
 
 
-def _vendored() -> bool:
-    for name in ("alpine.min.js", "tailwind.min.js"):
-        if (WEB_DIR / name).read_bytes().startswith(b"// PLACEHOLDER"):
-            if not (VENDOR and (Path(VENDOR) / name).is_file()):
-                return False
-    return True
-
-
-pytestmark = pytest.mark.skipif(not _vendored(), reason="set VENDOR_DIR to a folder with alpine.min.js and tailwind.min.js")
 
 # The muted status colours of the card design, as computed styles report them.
 ATT = "rgb(204, 107, 99)"

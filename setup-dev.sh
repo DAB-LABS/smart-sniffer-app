@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
 # setup-dev.sh <dest> -- make a local copy of the App to run from /addons.
 #
-# Copies smart_sniffer_agent/ to <dest>, puts Alpine.js and Tailwind CSS into
-# the copy, and deletes the copy's `image:` line, so Home Assistant builds the
-# copy from source instead of pulling the published image. The tracked tree
-# is never written to, and a destination inside this repository is refused.
+# Copies smart_sniffer_agent/ to <dest> (Alpine.js and Tailwind CSS are
+# committed in web/) and deletes the copy's `image:` line, so Home Assistant
+# builds the copy from source instead of pulling the published image. The
+# tracked tree is never written to, and a destination inside this repository
+# is refused.
 #
 # Then copy <dest> to your Home Assistant's /addons/ folder (for example
 # /addons/smart_sniffer_dev) and install it from the Local apps section.
 #
 # Optional environment:
-#   VENDOR_DIR  a folder with alpine.min.js and tailwind.min.js to use instead
-#               of downloading them
 #   SS_TAG      the smart-sniffer release the copy's Dockerfile takes the agent
 #               and the rule modules from (default: the Dockerfile's own)
 #   SS_TARBALL  where the copy's Dockerfile downloads the rule modules from
 #               (default: the SS_TAG archive), for testing unreleased rules
+#   AGENT_SHA256_AMD64, AGENT_SHA256_ARM64
+#               the agent binaries' sha256 for that SS_TAG (from its
+#               checksums.txt); the build checks the download against them
+#   SS_SKIP_AGENT_PIN=1
+#               leave the pins out: the build still checks the release's
+#               checksums.txt, and the rules label says "agent pin skipped".
+#               Only when set explicitly; SS_TAG or SS_TARBALL alone never
+#               skips the pin.
 set -euo pipefail
 
 usage() { echo "usage: $0 <dest>" >&2; exit 2; }
@@ -37,17 +44,6 @@ fi
 
 cp -R "${SRC}/." "${DEST}/"
 
-for js in alpine.min.js tailwind.min.js; do
-  if [ -n "${VENDOR_DIR:-}" ]; then
-    cp "${VENDOR_DIR}/${js}" "${DEST}/web/${js}"
-  elif [ "$js" = alpine.min.js ]; then
-    curl -fSL -o "${DEST}/web/${js}" "https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"
-  else
-    curl -fSL -o "${DEST}/web/${js}" "https://cdn.tailwindcss.com/3.4.17"
-  fi
-  echo "  ${js}: $(wc -c < "${DEST}/web/${js}") bytes"
-done
-
 # A local copy is built, never pulled: no image line.
 sed -i.bak '/^image:/d' "${DEST}/config.yaml" && rm -f "${DEST}/config.yaml.bak"
 if grep -q '^image:' "${DEST}/config.yaml"; then
@@ -60,6 +56,20 @@ if [ -n "${SS_TAG:-}" ]; then
 fi
 if [ -n "${SS_TARBALL:-}" ]; then
   sed -i.bak "s|^ARG SS_TARBALL=.*|ARG SS_TARBALL=${SS_TARBALL}|" "${DEST}/Dockerfile" && rm -f "${DEST}/Dockerfile.bak"
+fi
+for arch in AMD64 ARM64; do
+  var="AGENT_SHA256_${arch}"
+  pin="${!var:-}"
+  if [ -n "${pin}" ]; then
+    case "${pin}" in
+      *[!0-9a-f]*) echo "setup-dev.sh: AGENT_SHA256_${arch} is not a lowercase sha256" >&2; exit 1 ;;
+    esac
+    sed -i.bak "s|^ARG AGENT_SHA256_${arch}=.*|ARG AGENT_SHA256_${arch}=${pin}|" "${DEST}/Dockerfile" && rm -f "${DEST}/Dockerfile.bak"
+  fi
+done
+if [ "${SS_SKIP_AGENT_PIN:-}" = "1" ]; then
+  sed -i.bak "s|^ARG AGENT_PIN=.*|ARG AGENT_PIN=skip|" "${DEST}/Dockerfile" && rm -f "${DEST}/Dockerfile.bak"
+  echo "  agent pin: skipped (the build checks the release's checksums.txt only)"
 fi
 
 echo ""

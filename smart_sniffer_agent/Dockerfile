@@ -1,13 +1,15 @@
-# Home Assistant base image, pinned for build stability.
-# Published as a multi-platform manifest, so a single FROM covers both
-# supported architectures (linux/amd64 and linux/arm64) -- per-arch base
-# images are no longer needed.
+# Home Assistant base image, pinned by digest: tag 3.24-2026.08.0, whose
+# multi-platform index covers linux/amd64 and linux/arm64, so a single FROM
+# covers both supported architectures and a moved tag cannot change the
+# image. To update: take the new tag's index digest (the
+# Docker-Content-Digest of its manifest list), check both platforms are
+# listed, and replace tag and digest together.
 #
 # This replaces the former `ARG BUILD_FROM` / `FROM ${BUILD_FROM}` pair fed
 # by build.yaml. Supervisor stopped supplying BUILD_FROM by default in
 # 2026.04.0, so relying on it would break the build once build.yaml is gone.
 # See https://developers.home-assistant.io/blog/2026/04/02/builder-migration
-FROM ghcr.io/home-assistant/base:3.24-2026.08.0
+FROM ghcr.io/home-assistant/base:3.24-2026.08.0@sha256:93ef607824e3f27e868f11b10938283a98bf880ed57bcf8eaa81c6c2d521f6f5
 
 # Install runtime dependencies
 # - smartmontools: smartctl for reading SMART data from host drives
@@ -25,26 +27,45 @@ RUN apk add --no-cache \
 # bumped with each app release.
 ARG SS_TAG=v1.4.0
 
-# Download the Go agent binary from the SS_TAG release.
+# The sha256 of the SS_TAG release's agent binaries, one per architecture.
+# Recorded when SS_TAG moves: take them from the release's checksums.txt and
+# check them against the downloaded binaries. A build whose download does not
+# match, or that has no hash recorded here, fails (verify-download.sh). These
+# pins hold against a moved tag or a replaced asset; the release's own
+# checksums.txt, checked as well, catches corruption, not tampering.
+ARG AGENT_SHA256_AMD64=
+ARG AGENT_SHA256_ARM64=
+# Dev builds only: setup-dev.sh with SS_SKIP_AGENT_PIN=1 sets "skip", which
+# leaves out the pins (the checksums.txt check stays) and says so in the
+# rules label. A store build always uses "required".
+ARG AGENT_PIN=required
+
+# Download the Go agent binary from the SS_TAG release and verify it.
 # Architecture is detected from the running container via uname -m, which works
 # for local builds, Supervisor builds, and CI alike without needing a build arg.
 # CACHE_BUST changes with each app version to force a fresh binary download.
 # The build stops when SS_TAG does not name a release (empty, "latest", a
 # branch); test_dockerfile.py fails if the URL is not the SS_TAG release.
 ARG CACHE_BUST=1
+COPY verify-download.sh /usr/local/bin/verify-download
 RUN ARCH=$(uname -m) && \
     case "$ARCH" in \
-        x86_64)  GO_ARCH="amd64" ;; \
-        aarch64) GO_ARCH="arm64" ;; \
+        x86_64)  GO_ARCH="amd64"; PIN="${AGENT_SHA256_AMD64}" ;; \
+        aarch64) GO_ARCH="arm64"; PIN="${AGENT_SHA256_ARM64}" ;; \
         *)       echo "Unsupported architecture: $ARCH" && exit 1 ;; \
     esac && \
     case "${SS_TAG}" in \
         v[0-9]*) ;; \
         *)       echo "SS_TAG must name a release, got: ${SS_TAG}" && exit 1 ;; \
     esac && \
-    RELEASE_URL="https://github.com/DAB-LABS/smart-sniffer/releases/download/${SS_TAG}/smartha-agent-linux-${GO_ARCH}" && \
+    RELEASE="https://github.com/DAB-LABS/smart-sniffer/releases/download/${SS_TAG}" && \
+    RELEASE_URL="${RELEASE}/smartha-agent-linux-${GO_ARCH}" && \
     echo "Downloading agent binary from: ${RELEASE_URL}" && \
     curl -fSL -o /usr/bin/smartha-agent "${RELEASE_URL}" && \
+    curl -fSL -o /tmp/agent-checksums.txt "${RELEASE}/checksums.txt" && \
+    verify-download /usr/bin/smartha-agent "smartha-agent-linux-${GO_ARCH}" \
+        /tmp/agent-checksums.txt "${PIN}" "${AGENT_PIN}" && \
+    rm -f /tmp/agent-checksums.txt && \
     chmod +x /usr/bin/smartha-agent
 
 # The integration's rule modules, from the smart-sniffer tag this app version
@@ -75,26 +96,17 @@ RUN set -e; \
     if [ "${SS_TARBALL}" != "https://github.com/DAB-LABS/smart-sniffer/archive/${SS_TAG}.tar.gz" ]; then \
       VERSION="${SS_TAG} + tarball $(md5sum /tmp/smart-sniffer.tar.gz | cut -c1-8)"; \
     fi; \
+    if [ "${AGENT_PIN}" = "skip" ]; then \
+      VERSION="${VERSION}, agent pin skipped"; \
+    fi; \
     rm -rf "${SRC}" /tmp/smart-sniffer.tar.gz; \
     echo "${VERSION}" > /opt/ssrules/VERSION; \
     python3 -m py_compile "${RULES_DIR}"/smart_sniffer/*.py
 
-# Copy the web UI
+# Copy the web UI. Alpine.js 3.17.6 and Tailwind CSS 3.4.17 are committed in
+# web/ (sha256 in test_dockerfile.py), so the build fetches nothing for the
+# page.
 COPY web/ /opt/web/
-
-# Download Alpine.js and Tailwind CSS if placeholder files are present.
-# CI may have already replaced these; this ensures the Docker image is
-# self-contained regardless of how it's built.
-RUN if head -1 /opt/web/alpine.min.js | grep -q "PLACEHOLDER"; then \
-      echo "Downloading Alpine.js 3.x..." && \
-      curl -fSL -o /opt/web/alpine.min.js \
-        "https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"; \
-    fi && \
-    if head -1 /opt/web/tailwind.min.js | grep -q "PLACEHOLDER"; then \
-      echo "Downloading Tailwind CSS 3.4.17..." && \
-      curl -fSL -o /opt/web/tailwind.min.js \
-        "https://cdn.tailwindcss.com/3.4.17"; \
-    fi
 
 # Copy the startup script, and the mount finder it runs for disk space
 COPY run.sh /

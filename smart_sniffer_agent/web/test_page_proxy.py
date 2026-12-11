@@ -7,14 +7,13 @@ ran yesterday's script against the new markup and drew nothing. These tests
 run the page in Chromium against proxy.py with the fake Supervisor (and its
 Core websocket) and agent of test_proxy.py.
 
-Needs what test_page.py needs (Playwright, VENDOR_DIR) and the integration's
+Needs what test_page.py needs (Playwright) and the integration's
 rules (SS_RULES_DIR), as test_proxy.py does.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -44,12 +43,7 @@ from test_proxy import (  # noqa: E402 -- after the skip
 )
 
 WEB_DIR = Path(__file__).resolve().parent
-VENDOR = os.environ.get("VENDOR_DIR", "")
-VENDORED = ("alpine.min.js", "tailwind.min.js")
-
 pytestmark = [
-    pytest.mark.skipif(not (VENDOR and all((Path(VENDOR) / n).is_file() for n in VENDORED)),
-                       reason="set VENDOR_DIR to a folder with alpine.min.js and tailwind.min.js"),
     pytest.mark.skipif(not (RULES_DIR / "smart_sniffer" / "attention.py").is_file(),
                        reason=f"integration rules not found ({RULES_DIR})"),
 ]
@@ -59,13 +53,10 @@ SELF = AgentState(token=APP_TOKEN, drives=[simple_drive("sda", "HAOS-DISK-1")])
 
 @pytest.fixture(scope="module")
 def static_dir():
-    """The page as the image has it: the web folder with the real Alpine and
-    Tailwind in place of the placeholders."""
+    """The page as the image has it: the web folder, without the tests."""
     work = Path(tempfile.mkdtemp(prefix="ss-web-"))
     root = work / "web"
     shutil.copytree(WEB_DIR, root, ignore=shutil.ignore_patterns("__pycache__", ".*", "test_*", "devserver.py"))
-    for name in VENDORED:
-        shutil.copy(Path(VENDOR) / name, root / name)
     yield root
     shutil.rmtree(work, ignore_errors=True)
 

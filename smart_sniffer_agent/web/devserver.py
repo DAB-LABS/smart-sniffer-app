@@ -60,9 +60,8 @@ the server stops. Each set of the switches that shape them has its own copy;
 a POST to /dev/reset with the switches in its query string starts that copy
 afresh, as the page checks do before each page they open.
 
-The repo's alpine.min.js and tailwind.min.js are placeholders that the image
-build replaces. Download the real ones (URLs are in the placeholders) into a
-folder and set VENDOR_DIR to it; the server then serves those instead.
+Alpine.js 3.17.6 and Tailwind CSS 3.4.17 are committed in web/ (App 1.2.0), the
+same files the image serves.
 
 The page is also served under /api/hassio_ingress/<token>/ to check that
 every request stays relative to the page, as it must behind ingress.
@@ -979,10 +978,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, body=b"not found", ctype="text/plain")
             target = WEB_DIR / "index.html"
         body = target.read_bytes()
-        if body.startswith(b"// PLACEHOLDER") and os.environ.get("VENDOR_DIR"):
-            real = Path(os.environ["VENDOR_DIR"]) / target.name
-            if real.is_file():
-                body = real.read_bytes()
         ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         self._send(200, body=body, ctype=ctype)
 
