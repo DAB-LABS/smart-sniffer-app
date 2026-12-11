@@ -50,7 +50,8 @@ RUN ARCH=$(uname -m) && \
 # The integration's rule modules, from the smart-sniffer tag this app version
 # is built against (SS_TAG, above; or, while testing, a branch). The proxy runs
 # the rules for the page's verdicts. SS_TARBALL can
-# point a local build at another copy. Replicas moved into the integration,
+# point a local build at another copy; VERSION then says so ("<tag> + tarball
+# <first 8 of its md5>"), so the page and the log never claim the tag. Replicas moved into the integration,
 # so no replica agent or replica file is taken any more.
 #
 # attention.py, devstat.py, extract.py, pool_health.py and const.py import
@@ -70,8 +71,12 @@ RUN set -e; \
     for f in attention devstat extract pool_health const; do \
       cp "${SRC}/custom_components/smart_sniffer/${f}.py" "${RULES_DIR}/smart_sniffer/"; \
     done; \
+    VERSION="${SS_TAG}"; \
+    if [ "${SS_TARBALL}" != "https://github.com/DAB-LABS/smart-sniffer/archive/${SS_TAG}.tar.gz" ]; then \
+      VERSION="${SS_TAG} + tarball $(md5sum /tmp/smart-sniffer.tar.gz | cut -c1-8)"; \
+    fi; \
     rm -rf "${SRC}" /tmp/smart-sniffer.tar.gz; \
-    echo "${SS_TAG}" > /opt/ssrules/VERSION; \
+    echo "${VERSION}" > /opt/ssrules/VERSION; \
     python3 -m py_compile "${RULES_DIR}"/smart_sniffer/*.py
 
 # Copy the web UI

@@ -7,7 +7,9 @@ already out and makes a local rebuild ship whatever was newest that day.
 
 from __future__ import annotations
 
+import hashlib
 import re
+import subprocess
 from pathlib import Path
 
 DOCKERFILE = Path(__file__).parent / "Dockerfile"
@@ -84,3 +86,40 @@ def test_the_image_matches_what_build_yaml_pushes():
     assert pushed == {"dab-labs/${{ matrix.arch }}-smart-sniffer-agent"}
     assert image == "ghcr.io/" + next(iter(pushed)).replace("${{ matrix.arch }}", "{arch}")
     assert "REGISTRY: ghcr.io" in build
+
+
+# ── Dev builds: the rules label says where the rules came from ──────────────
+
+
+def _version_step() -> str:
+    """The Dockerfile's VERSION lines, as one shell snippet."""
+    lines = _text().splitlines()
+    start = next(i for i, line in enumerate(lines) if 'VERSION="${SS_TAG}"' in line)
+    end = next(i for i in range(start, len(lines)) if lines[i].strip() == "fi; \\")
+    return "\n".join(line.rstrip(" \\") for line in lines[start:end + 1])
+
+
+def _label(tmp_path, tag: str, tarball: str) -> str:
+    archive = tmp_path / "rules.tar.gz"
+    archive.write_bytes(b"not really a tarball\n")
+    script = _version_step().replace("/tmp/smart-sniffer.tar.gz", str(archive)) + '\necho "${VERSION}"'
+    out = subprocess.run(["sh", "-c", script], env={"SS_TAG": tag, "SS_TARBALL": tarball, "PATH": "/usr/bin:/bin"},
+                         capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def test_a_store_build_says_its_tag(tmp_path):
+    tag = "v1.4.0"
+    assert _label(tmp_path, tag, f"https://github.com/DAB-LABS/smart-sniffer/archive/{tag}.tar.gz") == tag
+
+
+def test_a_dev_build_with_another_tarball_says_so(tmp_path):
+    label = _label(tmp_path, "v1.3.1", "http://10.0.10.7:8123/local/rules.tar.gz")
+    short = hashlib.md5(b"not really a tarball\n").hexdigest()[:8]
+    assert label == f"v1.3.1 + tarball {short}"
+
+
+def test_the_label_is_written_after_the_tarball_is_read():
+    text = _text()
+    assert text.index('VERSION="${SS_TAG} + tarball') < text.index('rm -rf "${SRC}" /tmp/smart-sniffer.tar.gz')
+    assert 'echo "${VERSION}" > /opt/ssrules/VERSION' in text

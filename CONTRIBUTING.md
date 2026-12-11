@@ -36,9 +36,9 @@ Switches in the environment or the page's query string pick what it shows, for e
 ### The App, on a Home Assistant box
 
 1. Install the **Samba share** App and mount the `addons` share on your machine.
-2. Run `./setup-dev.sh /tmp/smart_sniffer_dev`, then copy that folder into the `addons` share. The script makes a copy outside the repository with the JavaScript files and without the `image:` line, so Home Assistant builds your code instead of pulling the published image. Never copy `smart_sniffer_agent/` itself: its `image:` line makes Home Assistant install the release.
+2. Run `./setup-dev.sh /tmp/smart_sniffer_dev`, then copy that folder into the `addons` share. The script makes a copy outside the repository with the JavaScript files and without the `image:` line, so Home Assistant builds your code instead of pulling the published image. Never copy `smart_sniffer_agent/` itself: its `image:` line makes Home Assistant install the release. To test unreleased rules, set `SS_TAG` to a released agent and `SS_TARBALL` to an archive of the integration; the log and the page then show the rules as `<tag> + tarball <md5>`, never as the tag alone.
 3. In Home Assistant, go to **Settings > Apps > App Store**, open the three-dot menu and choose **Check for updates**.
-4. Install the local App and check its log.
+4. Install the local App and check its log. Like the store App, it needs Protection mode off to read the drives. If the store App is installed too, give the copy another host port for 9099 first.
 
 Or push your fork and add it as a repository: **Settings > Apps > App Store**, three-dot menu, **Repositories**.
 
