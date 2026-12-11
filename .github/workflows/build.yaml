@@ -12,13 +12,19 @@ env:
   SLUG: smart_sniffer_agent
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Builds and checks run on every push and pull request without waiting for
+# anyone. Only the publish job pushes images: it runs on v* tags, in the
+# "release" environment, so it waits for the owner's "Approve and deploy" in
+# GitHub Actions. Agents never approve.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build ${{ matrix.arch }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -71,14 +77,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -99,40 +97,6 @@ jobs:
             io.hass.url=https://github.com/DAB-LABS/smart-sniffer-app
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-
-      # A published version tag is never overwritten: a restore pulls it, so
-      # an old backup must get the image it was made with. A broken image is
-      # fixed with the next patch version.
-      - name: Refuse to overwrite a published version
-        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
-        run: |
-          image="${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}"
-          if docker manifest inspect "$image" > /dev/null 2>&1; then
-            echo "$image is already published; release the next version instead"
-            exit 1
-          fi
-          echo "$image is not published yet"
-
-      - name: Push image
-        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: ${{ env.SLUG }}
-          file: ${{ env.SLUG }}/Dockerfile
-          platforms: ${{ matrix.platform }}
-          push: true
-          build-args: |
-            CACHE_BUST=${{ steps.version.outputs.version }}
-          labels: |
-            io.hass.version=${{ steps.version.outputs.version }}
-            io.hass.arch=${{ matrix.arch }}
-            io.hass.type=app
-            io.hass.name=SMART Sniffer App
-            io.hass.url=https://github.com/DAB-LABS/smart-sniffer-app
-          tags: |
-            ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}
-            ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:latest
-          cache-from: type=gha,scope=${{ matrix.arch }}
 
   lint:
     name: Lint & Validate
@@ -174,3 +138,77 @@ jobs:
           dockerfile: ${{ env.SLUG }}/Dockerfile
           failure-threshold: error
           ignore: DL3006,DL3018,DL3013,DL3059,DL4006
+
+  publish:
+    name: Publish ${{ matrix.arch }}
+    needs: [build, lint]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, aarch64]
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: aarch64
+            platform: linux/arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Extract version from config.yaml
+        id: version
+        run: |
+          VERSION=$(grep '^version:' ${{ env.SLUG }}/config.yaml | sed 's/version: *"\(.*\)"/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU (for cross-platform builds)
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A published version tag is never overwritten: a restore pulls it, so
+      # an old backup must get the image it was made with. A broken image is
+      # fixed with the next patch version.
+      - name: Refuse to overwrite a published version
+        run: |
+          image="${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "$image is already published; release the next version instead"
+            exit 1
+          fi
+          echo "$image is not published yet"
+
+      - name: Push image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ env.SLUG }}
+          file: ${{ env.SLUG }}/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          build-args: |
+            CACHE_BUST=${{ steps.version.outputs.version }}
+          labels: |
+            io.hass.version=${{ steps.version.outputs.version }}
+            io.hass.arch=${{ matrix.arch }}
+            io.hass.type=app
+            io.hass.name=SMART Sniffer App
+            io.hass.url=https://github.com/DAB-LABS/smart-sniffer-app
+          tags: |
+            ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:${{ steps.version.outputs.version }}
+            ${{ env.REGISTRY }}/dab-labs/${{ matrix.arch }}-smart-sniffer-agent:latest
+          cache-from: type=gha,scope=${{ matrix.arch }}

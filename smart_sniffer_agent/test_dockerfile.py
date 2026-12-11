@@ -294,3 +294,34 @@ def test_every_action_is_pinned_by_commit():
         name, _, sha = ref.partition("@")
         assert re.fullmatch(r"[0-9a-f]{40}", sha), ref
         assert re.fullmatch(r" # v\d+\.\d+\.\d+", comment), (ref, comment)
+
+
+# ── App 1.2.0: images are pushed only after the owner approves ──────────────
+
+
+def test_only_the_publish_job_pushes_and_it_waits_for_the_owner():
+    import yaml
+
+    workflow = yaml.safe_load(BUILD_YAML.read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"build", "lint", "publish"}
+    publish = jobs["publish"]
+    assert publish["environment"] == "release"
+    assert publish["needs"] == ["build", "lint"]
+    assert publish["if"] == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+    assert publish["permissions"] == {"contents": "read", "packages": "write"}
+    for name in ("build", "lint"):
+        job = jobs[name]
+        assert "environment" not in job, name
+        assert "packages" not in (job.get("permissions") or {}), name
+        for step in job["steps"]:
+            assert "login-action" not in str(step.get("uses")), name
+            assert step.get("with", {}).get("push") in (None, False), name
+    pushes = [s for s in publish["steps"] if s.get("with", {}).get("push") is True]
+    assert len(pushes) == 1
+    names = [s.get("name") for s in publish["steps"]]
+    assert names.index("Refuse to overwrite a published version") < names.index("Push image")
+    # The tag and agent hash checks run in the build job, before any approval.
+    build_names = [s.get("name") for s in jobs["build"]["steps"]]
+    assert {"Check the tag names the version", "Check the agent hashes are recorded"} <= set(build_names)
