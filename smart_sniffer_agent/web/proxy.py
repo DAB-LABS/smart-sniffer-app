@@ -555,10 +555,11 @@ def classify_reason(reason: str) -> dict[str, Any] | None:
         return {"key": "smart_status", "mark": "crit", "expect": None, "value": "FAILED"}
     # SMART Sniffer 1.4.0: one reason per bit, "NVMe critical warning: <what>
     # (0x..)"; the temperature warning (held 24 h) is a warn mark, every other
-    # a crit.
+    # a crit, the temperature above critical too. The texts with "check
+    # cooling" and the 1.4.0 draft's without it map the same.
     match = re.match(r"NVMe critical warning: (.+) \((0x[0-9a-fA-F]+)\)$", text)
     if match:
-        temperature = match.group(1).startswith("temperature outside")
+        temperature = match.group(1).startswith("temperature") and "critical" not in match.group(1)
         return {"key": "critical_warning", "mark": "warn" if temperature else "crit",
                 "expect": "held 24 h" if match.group(1).startswith("temperature")
                 else "expected 0x00", "value": match.group(2)}

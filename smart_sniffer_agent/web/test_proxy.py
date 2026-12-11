@@ -2792,9 +2792,14 @@ def test_bx500_rows_and_marks(mod):
 @needs_rules
 @needs_v140_rules
 def test_the_new_reason_forms_and_marks(mod):
-    temp = "NVMe critical warning: temperature outside the drive's limits in the last 24 hours (0x02)"
+    temp = "NVMe critical warning: temperature out of range in the last 24 hours, check cooling (0x02)"
     for reason, key, mark in (
         (temp, "critical_warning", "warn"),
+        ("NVMe critical warning: temperature above critical in the last 24 hours, check cooling (0x02)",
+         "critical_warning", "crit"),
+        # The SMART Sniffer 1.4.0 draft's texts, before "check cooling".
+        ("NVMe critical warning: temperature outside the drive's limits in the last 24 hours (0x02)",
+         "critical_warning", "warn"),
         ("NVMe critical warning: temperature past the drive's critical limit in the last 24 hours (0x02)",
          "critical_warning", "crit"),
         ("NVMe critical warning: reliability degraded (0x04)", "critical_warning", "crit"),
