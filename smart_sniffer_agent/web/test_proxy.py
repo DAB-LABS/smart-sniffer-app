@@ -802,6 +802,30 @@ def test_view_smart_failed(mod):
     assert all(row["key"] not in ("smart_status", "other") for row in view["rows"])
 
 
+def _samsung980(cw: int) -> dict[str, Any] | None:
+    path = FIXTURES / "v140" / "nvme_samsung980_temp.json"
+    if not path.is_file():
+        return None
+    smart = json.loads(path.read_text())
+    smart["nvme_smart_health_information_log"]["critical_warning"] = cw
+    smart["smart_status"] = {"passed": False, "nvme": {"value": cw}}
+    return {"id": "s980", "model": smart["model_name"], "serial": smart["serial_number"],
+            "device_path": "/dev/nvme0", "protocol": "NVMe", "readable": True, "smart_data": smart}
+
+
+@needs_rules
+def test_view_badge_follows_the_health_rule(mod):
+    """SMART Sniffer 1.4.0 rules: smartctl's FAILED with the NVMe temperature
+    bit alone shows no Health FAILED badge; a reliability bit keeps it."""
+    if not callable(getattr(mod.loaded_rules.attention, "smart_status_failed", None)):
+        pytest.skip("rules older than SMART Sniffer 1.4.0")
+    temp = _samsung980(0x02)
+    if temp is None:
+        pytest.skip("SMART Sniffer 1.4.0 fixtures not found")
+    assert mod.drive_view(temp, {"state": "YES"})["health_failed"] is False
+    assert mod.drive_view(_samsung980(0x04), {"state": "YES"})["health_failed"] is True
+
+
 @needs_rules
 def test_view_ata_wear(mod):
     _, view = _view(mod, _ata_drive({"Reallocated_Sector_Ct": 0}, wear=95))

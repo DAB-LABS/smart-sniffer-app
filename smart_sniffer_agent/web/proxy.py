@@ -872,6 +872,18 @@ def _report(smart: dict[str, Any], protocol: str | None) -> dict[str, Any]:
     return {"kind": None, "count": 0}
 
 
+def _health_failed(smart: dict[str, Any]) -> bool:
+    """The Health FAILED badge, by the integration's own rule when its
+    rules have one (attention.smart_status_failed, SMART Sniffer 1.4.0: no
+    badge for an NVMe temperature warning alone), else smartctl's FAILED."""
+    attention = _ACTIVE_RULES.attention if _ACTIVE_RULES is not None else None
+    rule = getattr(attention, "smart_status_failed", None)
+    if callable(rule):
+        return bool(rule(smart))
+    status = smart.get("smart_status")
+    return isinstance(status, dict) and status.get("passed") is False
+
+
 def drive_view(drive: dict[str, Any], verdict: dict[str, Any] | None) -> dict[str, Any]:
     """What the page draws for one drive (spec section 4.7). Pure: reads only
     its arguments and the reason table. A verdict of None (no rules) gives
@@ -881,8 +893,7 @@ def drive_view(drive: dict[str, Any], verdict: dict[str, Any] | None) -> dict[st
     protocol = _protocol(drive, smart)
     state = (verdict or {}).get("state")
     header = HEADER_BY_STATE.get(str(state), "unknown")
-    status = smart.get("smart_status")
-    health_failed = isinstance(status, dict) and status.get("passed") is False
+    health_failed = _health_failed(smart)
 
     if state == "UNSUPPORTED":
         rows = [_ghost(key, name) for key, name in _MAIN_ROWS.get(protocol or "ata", _MAIN_ROWS["ata"])]
