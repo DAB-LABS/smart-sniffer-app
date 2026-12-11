@@ -2728,3 +2728,99 @@ def test_without_the_integration_the_source_is_app_at_once(backends):
     finally:
         _stop_proxy(proc)
     assert body["thresholds_source"] == "app"
+
+
+# ── SMART Sniffer 1.4.0 rules: aliases, NVMe warning bits, the hold ────────
+
+needs_v140_rules = pytest.mark.skipif(
+    not (FIXTURES / "v140" / "ata_crucial_bx500.json").is_file(),
+    reason=f"SMART Sniffer 1.4.0 rules and fixtures not found ({FIXTURES})",
+)
+
+
+def _v140(name: str) -> dict[str, Any]:
+    smart = json.loads((FIXTURES / "v140" / f"{name}.json").read_text(encoding="utf-8"))
+    return {"id": name, "model": smart.get("model_name"), "serial": smart.get("serial_number"),
+            "device_path": "/dev/fixture", "smart_data": smart}
+
+
+def _set_raw(drive: dict[str, Any], attr_id: int, raw: int) -> None:
+    for attr in drive["smart_data"]["ata_smart_attributes"]["table"]:
+        if attr["id"] == attr_id:
+            attr["raw"] = {"value": raw, "string": str(raw)}
+
+
+@needs_rules
+@needs_v140_rules
+def test_bx500_rows_and_marks(mod):
+    drive = _v140("ata_crucial_bx500")
+    _set_raw(drive, 5, 3)
+    _set_raw(drive, 197, 1)
+    verdict, view = mod.judge_drive(mod.loaded_rules, drive, True)
+    assert verdict["state"] == "YES"
+    rows = {row["key"]: row for row in view["rows"]}
+    assert (rows["reallocated"]["value"], rows["reallocated"]["mark"]) == ("3", "crit")
+    assert (rows["pending"]["value"], rows["pending"]["mark"]) == ("1", "warn")
+    assert mod.label_row_key("Current Pending ECC Count") == "pending"
+
+
+@needs_rules
+@needs_v140_rules
+def test_the_new_reason_forms_and_marks(mod):
+    temp = "NVMe critical warning: temperature outside the drive's limits in the last 24 hours (0x02)"
+    for reason, key, mark in (
+        (temp, "critical_warning", "warn"),
+        ("NVMe critical warning: temperature past the drive's critical limit in the last 24 hours (0x02)",
+         "critical_warning", "crit"),
+        ("NVMe critical warning: reliability degraded (0x04)", "critical_warning", "crit"),
+        ("NVMe critical warning: spare, reliability, read-only, unknown 0x80 (0x8d)", "critical_warning", "crit"),
+        ("NVMe critical warning flag set (0x04)", "critical_warning", "crit"),
+        ("Current Pending ECC Count: 1 (expected 0; held 24 h)", "pending", "warn"),
+    ):
+        found = mod.classify_reason(reason)
+        assert (found["key"], found["mark"]) == (key, mark), reason
+    drive = _v140("nvme_samsung980_temp")
+    verdict, view = mod.judge_drive(mod.loaded_rules, drive, True)
+    assert verdict["state"] == "MAYBE" and verdict["reasons"] == [temp]
+    row = next(r for r in view["rows"] if r["key"] == "critical_warning")
+    assert row["mark"] == "warn"
+
+
+@needs_rules
+@needs_v140_rules
+def test_the_hold_survives_a_restart_of_the_proxy(mod, tmp_path):
+    """/data/attention-hold.json: the MX500 whose 197 flips reads Maybe on
+    every read, also from a new proxy (an App restart) reading the file."""
+    from datetime import datetime, timedelta, timezone
+
+    path = str(tmp_path / "attention-hold.json")
+    rules = mod.loaded_rules
+    t0 = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    hold = mod.AttentionHold(path)
+    drive = _v140("ata_crucial_mx500_flip")
+    states = []
+    for minute, ecc in enumerate((1, 0, 1, 0)):
+        _set_raw(drive, 197, ecc)
+        flags = hold.flags(rules.attention, "d1", drive, t0 + timedelta(minutes=minute))
+        states.append(mod.judge_drive(rules, drive, True, None, flags)[0]["state"])
+    assert states == ["MAYBE"] * 4
+    saved = json.loads((tmp_path / "attention-hold.json").read_text(encoding="utf-8"))
+    assert saved["d1"]["ecc_peak"] == 1
+    again = mod.AttentionHold(path)  # the App restarted
+    _set_raw(drive, 197, 0)
+    flags = again.flags(rules.attention, "d1", drive, t0 + timedelta(hours=3))
+    verdict, _ = mod.judge_drive(rules, drive, True, None, flags)
+    assert verdict["state"] == "MAYBE"
+    assert verdict["reasons"] == ["Current Pending ECC Count: 1 (expected 0; held 24 h)"]
+    flags = again.flags(rules.attention, "d1", drive, t0 + timedelta(hours=24, minutes=3))
+    assert mod.judge_drive(rules, drive, True, None, flags)[0]["state"] == "NO"
+    assert json.loads((tmp_path / "attention-hold.json").read_text(encoding="utf-8")) == {}
+
+
+def test_the_hold_needs_rules_that_have_it(mod, tmp_path):
+    hold = mod.AttentionHold(str(tmp_path / "attention-hold.json"))
+    assert hold.flags(None, "d1", {}) is None
+    assert not (tmp_path / "attention-hold.json").exists()
+    # A broken file is ignored.
+    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
+    assert mod.AttentionHold(str(tmp_path / "bad.json")).records == {}

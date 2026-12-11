@@ -82,6 +82,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import ModuleType
 from typing import Any
@@ -477,7 +478,11 @@ _REASON_LABELS: dict[str, tuple[str, str]] = {
     "Spin Retry Count": ("spin_retries", "warn"),
     "Command Timeout": ("cmd_timeout", "warn"),
     "NVMe media errors": ("media_errors", "crit"),
+    "Current Pending ECC Count": ("pending", "warn"),
 }
+# The (ID, name) aliases of SMART Sniffer 1.4.0 (attention.ATA_ALIASES),
+# refreshed from the module when it loads.
+_ALIASES: set[tuple[int, str]] = set()
 # Thresholds named in the expectations, refreshed from the module.
 _THRESHOLDS = {"spare_warn_below": 20, "wear_warn_at": 90}
 
@@ -496,6 +501,17 @@ def _build_reason_table(attention: ModuleType | None) -> None:
         for name, label in table.items():
             key = names_to_key.get(name) or re.sub(r"[^a-z0-9]+", "_", str(label).lower()).strip("_")
             _REASON_LABELS[str(label)] = (key, mark)
+    # SMART Sniffer 1.4.0: the (ID, name) aliases mark the row of their
+    # attribute id.
+    aliases = getattr(attention, "ATA_ALIASES", None)
+    ids_to_key = {attr_id: key for key, _, _names, attr_id in _ATA_ROWS if attr_id is not None}
+    if isinstance(aliases, dict):
+        _ALIASES.clear()
+        _ALIASES.update(aliases)
+        for (attr_id, _name), (label, severity, *_rest) in aliases.items():
+            key = ids_to_key.get(attr_id)
+            if key and str(label) not in _REASON_LABELS:
+                _REASON_LABELS[str(label)] = (key, "crit" if severity == "critical" else "warn")
     media = getattr(attention, "LABEL_NVME_MEDIA_ERRORS", None)
     if isinstance(media, str):
         _REASON_LABELS.setdefault("NVMe media errors", ("media_errors", "crit"))
@@ -537,6 +553,16 @@ def classify_reason(reason: str) -> dict[str, Any] | None:
     tail = f", {_DEVSTAT_SUFFIX}" if devstat else ""
     if text.startswith("SMART overall status"):
         return {"key": "smart_status", "mark": "crit", "expect": None, "value": "FAILED"}
+    # SMART Sniffer 1.4.0: one reason per bit, "NVMe critical warning: <what>
+    # (0x..)"; the temperature warning (held 24 h) is a warn mark, every other
+    # a crit.
+    match = re.match(r"NVMe critical warning: (.+) \((0x[0-9a-fA-F]+)\)$", text)
+    if match:
+        temperature = match.group(1).startswith("temperature outside")
+        return {"key": "critical_warning", "mark": "warn" if temperature else "crit",
+                "expect": "held 24 h" if match.group(1).startswith("temperature")
+                else "expected 0x00", "value": match.group(2)}
+    # The form of the rules before 1.4.0.
     match = re.match(r"NVMe critical warning flag set \((0x[0-9a-fA-F]+)\)", text)
     if match:
         return {"key": "critical_warning", "mark": "crit", "expect": "expected 0x00",
@@ -748,7 +774,7 @@ def _data_rows(drive: dict[str, Any], smart: dict[str, Any], protocol: str | Non
             continue
         gaps[base] = (dkey, dname, note, value, reading)
 
-    for key, name, names, _attr_id in _ATA_ROWS:
+    for key, name, names, attr_id in _ATA_ROWS:
         if key == "wear":
             attr = _usable_wear(table)
             value = _int(attr.get("value")) if attr else None
@@ -758,6 +784,9 @@ def _data_rows(drive: dict[str, Any], smart: dict[str, Any], protocol: str | Non
                 rows.append(_ghost(key, name, gaps[key][2]))
         else:
             attr = next((a for a in table if a.get("name") in names), None)
+            if attr is None and attr_id is not None:
+                # SMART Sniffer 1.4.0: a family's own name for this id.
+                attr = next((a for a in table if (attr_id, a.get("name")) in _ALIASES), None)
             value = _decode_raw(str(attr.get("name")), attr.get("raw")) if attr else None
             if value is not None:
                 rows.append(_row(key, name, _fmt(value)))
@@ -1767,6 +1796,60 @@ class AppState:
                 log(f"Cannot write {self.path}: {err.strerror or err}; kept in memory")
 
 
+class AttentionHold:
+    """/data/attention-hold.json: the 24 h Attention hold of SMART Sniffer
+    1.4.0 per drive of this box, so this page judges a short NVMe temperature
+    warning, or a Crucial counter that flips 0 and 1, as Home Assistant does,
+    across a restart of the App. The integration's own helpers
+    (attention.hold_update and hold_flags) decide; rules without them hold
+    nothing. Written atomically when a record changes."""
+
+    def __init__(self, path: str | None) -> None:
+        self.path = path
+        self.lock = threading.Lock()
+        self.records: dict[str, dict[str, Any]] = {}
+        if path:
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    data = json.load(handle)
+                if isinstance(data, dict):
+                    self.records = {k: v for k, v in data.items()
+                                    if isinstance(k, str) and isinstance(v, dict)}
+            except (OSError, ValueError):
+                pass
+
+    def flags(self, attention: ModuleType | None, drive_id: str, drive: dict[str, Any],
+              now: datetime | None = None) -> dict[str, Any] | None:
+        """This read's hold flags for the drive (attention.hold_flags), after
+        recording it; None with rules that have no hold."""
+        update = getattr(attention, "hold_update", None)
+        flags = getattr(attention, "hold_flags", None)
+        if not (callable(update) and callable(flags)):
+            return None
+        now = now or datetime.now(timezone.utc)
+        with self.lock:
+            old = self.records.get(drive_id)
+            new = update(old, drive, now)
+            if new != (old or {}):
+                if new:
+                    self.records[drive_id] = new
+                else:
+                    self.records.pop(drive_id, None)
+                self._write()
+            return flags(new, now)
+
+    def _write(self) -> None:
+        if not self.path:
+            return
+        tmp = f"{self.path}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(self.records, handle)
+            os.replace(tmp, self.path)
+        except OSError as err:
+            log(f"Cannot write {self.path}: {err.strerror or err}; kept in memory")
+
+
 class ReadCache:
     """The last good read of this box's agent, so the page shows it (marked
     stale) while the agent does not answer. Kept in memory. An older
@@ -2443,10 +2526,16 @@ def summarize(items: list[dict[str, Any]], ok: bool) -> dict[str, Any]:
 
 
 def judge_drive(rules: Rules, drive: dict[str, Any], rules_ok: bool,
-                thresholds: dict[str, int] | None = None) -> tuple[Any, Any]:
+                thresholds: dict[str, int] | None = None,
+                hold: dict[str, Any] | None = None) -> tuple[Any, Any]:
+    """The drive's verdict and view; ``hold`` is its AttentionHold flags,
+    put on the copy the rules read (attention.HOLD_KEY)."""
     if not rules_ok:
         return None, drive_view(drive, None)
     work = dict(drive)
+    hold_key = getattr(rules.attention, "HOLD_KEY", None)
+    if hold is not None and hold_key:
+        work[hold_key] = hold
     verdict = rules.evaluate(work, thresholds)
     return verdict, drive_view(work, verdict)
 
@@ -2482,6 +2571,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
     options: LegacyOptions = LegacyOptions(supervisor)
     cache: ReadCache = ReadCache()
     app_state: AppState = AppState(None)
+    hold: AttentionHold = AttentionHold(None)
     watch: IntegrationWatch = IntegrationWatch(supervisor, None)
     handover: Handover | None = None
     started_at: str = ""  # this run of the proxy (its start time); a Save's restart changes it
@@ -2752,7 +2842,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
                               "view": None, "lab": None, "error": "not_answering"})
                 continue
             overrides = thresholds_for(saved, source, drive, drive_id)
-            verdict, view = judge_drive(self.rules, drive, rules_ok, overrides)
+            hold = self.hold.flags(self.rules.attention, drive_id, drive) if rules_ok else None
+            verdict, view = judge_drive(self.rules, drive, rules_ok, overrides, hold)
             items.append({"type": "drive", "id": drive_id, "drive": drive, "verdict": verdict,
                           "view": view, "lab": None, "thresholds_source": source})
 
@@ -3247,6 +3338,9 @@ def main():
     )
     ProxyHandler.app_state = AppState(
         os.path.join(args.data_dir, "app-state.json") if args.data_dir else None
+    )
+    ProxyHandler.hold = AttentionHold(
+        os.path.join(args.data_dir, "attention-hold.json") if args.data_dir else None
     )
     agent_port = ProxyHandler.agent_port
 
