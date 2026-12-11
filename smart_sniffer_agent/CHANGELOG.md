@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0 -- DRAFT, for owner approval (not released)
+
+**App and integration.** Update this App, and update SMART Sniffer to 1.4.0 in HACS/Marketplace. Your other agents do not need updating.
+
+Smaller backups, and the same drive checks as SMART Sniffer 1.4.0.
+
+### Changed
+- **Ready-made images** (#15, thanks @juhavt). Home Assistant downloads the App instead of building it, so updates are faster and backups much smaller.
+- **Drive checks from SMART Sniffer 1.4.0.** Crucial SSDs are checked, and a short NVMe temperature warning is a Maybe for 24 hours, as in Home Assistant.
+- Ships agent v1.4.0 (the same agent as 1.0.0).
+
+### Upgrade notes
+- Updates and restores download the App from ghcr.io.
+- Running your own copy from /addons? Make it with setup-dev.sh, which leaves out the image line.
+
 ## 1.1.0 -- 2026-11-30
 
 A clearer Password section on the App's page, and with integration 1.1 the entry you made for this box before App 1.0 follows the App's password. Update the integration to 1.1 first, then this App.
