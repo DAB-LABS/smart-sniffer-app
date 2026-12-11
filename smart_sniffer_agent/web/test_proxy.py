@@ -2702,6 +2702,7 @@ def test_an_answer_after_a_pending_start_shows_the_integration(backends):
         _stop_proxy(proc)
 
 
+@needs_rules  # without the rules the page judges nothing and names its own thresholds
 def test_before_home_assistant_answers_at_start_the_source_is_pending(backends):
     """Home Assistant not answering at all at start: the integration's state
     is not known yet, so no source is named (not "app")."""
