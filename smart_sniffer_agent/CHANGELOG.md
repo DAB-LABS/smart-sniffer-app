@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 -- DRAFT, for owner approval (not released)
+## 1.2.0 -- 2026-12-11
 
 **App and integration.** Update this App, and update SMART Sniffer to 1.4.0 in HACS/Marketplace. Your other agents do not need updating.
 

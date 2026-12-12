@@ -33,8 +33,8 @@ ARG SS_TAG=v1.4.0
 # match, or that has no hash recorded here, fails (verify-download.sh). These
 # pins hold against a moved tag or a replaced asset; the release's own
 # checksums.txt, checked as well, catches corruption, not tampering.
-ARG AGENT_SHA256_AMD64=
-ARG AGENT_SHA256_ARM64=
+ARG AGENT_SHA256_AMD64=8b2f9370397dc780d66abdf7d18272cc65b3b721cc9f182fab7f89bdfa200c75
+ARG AGENT_SHA256_ARM64=3fa418cfe2f33acc76a5fc7ef228ea7b92706783d1e49242947e4e1396fe3dcc
 # Dev builds only: setup-dev.sh with SS_SKIP_AGENT_PIN=1 sets "skip", which
 # leaves out the pins (the checksums.txt check stays) and says so in the
 # rules label. A store build always uses "required".
